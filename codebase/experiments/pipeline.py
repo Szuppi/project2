@@ -14,7 +14,7 @@ import pandas as pd
 from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.cross_validation import score_folds, summarise_folds
 from codebase.experiments.folds import Fold
-from codebase.features.io import BulkData, SingleCellData
+from codebase.features.io import CELL_TYPES, BulkData, SingleCellData
 from codebase.models.deconvolution.wcls import SignatureDeconvolver, WCLSConfig
 
 
@@ -26,6 +26,15 @@ class BulkModelConfig:
     wcls: WCLSConfig = field(
         default_factory=lambda: WCLSConfig(lam=0.0, weighting="inverse_variance")
     )
+    # Temperature applied to the cell probabilities before they weight the cells of
+    # the own-sample signature: 1 keeps them, < 1 sharpens, 0 uses hard labels.
+    signature_temperature: float = 1.0
+
+
+def signature_weights(cells: np.ndarray, temperature: float) -> np.ndarray:
+    if temperature == 0:
+        return np.eye(len(CELL_TYPES))[cells.argmax(axis=1)]
+    return apply_temperature(cells, temperature)
 
 
 def deconvolve_out_of_fold(
@@ -42,7 +51,10 @@ def deconvolve_out_of_fold(
             sc.subset(~val), bulk.subset(fold.train_bulk_ids(bulk))
         )
         prepared = deconvolver.prepare(
-            sc.subset(val), cells[val], bulk.subset(fold.val_bulk_ids(bulk))
+            sc.subset(val),
+            cells[val],
+            bulk.subset(fold.val_bulk_ids(bulk)),
+            signature_weights(cells[val], config.signature_temperature),
         )
         predictions.append(
             deconvolver.predict(prepared, config.n_markers, config.fold_change, config.wcls)
@@ -59,7 +71,12 @@ def deconvolve_test(
     config: BulkModelConfig,
 ) -> pd.DataFrame:
     deconvolver = SignatureDeconvolver(config.signature_source).fit(sc, bulk)
-    prepared = deconvolver.prepare(test_sc, test_cells, test_bulk)
+    prepared = deconvolver.prepare(
+        test_sc,
+        test_cells,
+        test_bulk,
+        signature_weights(test_cells, config.signature_temperature),
+    )
     prediction = deconvolver.predict(prepared, config.n_markers, config.fold_change, config.wcls)
     return prediction.loc[test_bulk.metadata.index]
 

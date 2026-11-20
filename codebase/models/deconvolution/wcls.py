@@ -118,9 +118,20 @@ class SignatureDeconvolver:
         return self
 
     def prepare(
-        self, target_sc: SingleCellData, cell_probs: np.ndarray, target_bulk: BulkData
+        self,
+        target_sc: SingleCellData,
+        cell_probs: np.ndarray,
+        target_bulk: BulkData,
+        signature_weights: np.ndarray | None = None,
     ) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-        """(bulk counts, bias-corrected signature, prior) for every target bulk sample."""
+        """(bulk counts, bias-corrected signature, prior) for every target bulk sample.
+
+        The prior is the mean of `cell_probs` in the bulk's sample. The own-sample
+        signature weights each cell by `signature_weights`, which default to
+        `cell_probs` but may be sharpened or hardened versions of them.
+        """
+        if signature_weights is None:
+            signature_weights = cell_probs
         prepared = {}
         for bulk_id, sample in target_bulk.metadata["sample"].items():
             mask = target_sc.samples == sample
@@ -128,7 +139,7 @@ class SignatureDeconvolver:
             if self.signature_source == "pooled":
                 signature = self.pooled_signature_
             else:
-                signature = sample_signature(target_sc, sample, cell_probs)
+                signature = sample_signature(target_sc, sample, signature_weights)
             y = target_bulk.counts[bulk_id].to_numpy(dtype=float)
             prepared[bulk_id] = (y, signature * self.bias_[:, None], prior)
         return prepared
