@@ -36,7 +36,7 @@ from codebase.models.annotation.specialist import (
     refine_with_specialist,
 )
 
-BASE = BlendConfig(n_scanvi_seeds=1, scanvi_weight=0.6)
+BASE = BlendConfig(n_scanvi_seeds=5, scanvi_weight=0.8)
 GROUPS = {"lym": LYMPHOID_CONFUSION, "lymfib": LYMPHOID_CONFUSION + ("Fibroblasts",)}
 N_GENES = [50, 100]
 USE_MODULES = [False, True]
