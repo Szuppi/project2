@@ -21,8 +21,14 @@ from codebase.features.normalise import log_cp10k
 _PSEUDOCOUNT = 0.01  # in CP10k units, keeps the fold change finite for unexpressed genes
 
 
-def marker_statistics(data: SingleCellData) -> dict[str, np.ndarray]:
-    """Wilcoxon scores (types x genes) and mean CP10k expression (types x genes)."""
+def marker_statistics(
+    data: SingleCellData, cell_types: tuple[str, ...] = tuple(CELL_TYPES)
+) -> dict[str, np.ndarray]:
+    """Wilcoxon scores and mean CP10k expression (both `cell_types` x genes).
+
+    Every type is tested against the other types in `cell_types`; `data` should
+    contain only cells of those types.
+    """
 
     def compute():
         normalised = log_cp10k(data.adata.X)
@@ -30,11 +36,11 @@ def marker_statistics(data: SingleCellData) -> dict[str, np.ndarray]:
         adata = ad.AnnData(normalised, obs=obs)
         adata.var_names = data.adata.var_names
         sc.tl.rank_genes_groups(
-            adata, "cell_type", groups=CELL_TYPES, method="wilcoxon", n_genes=adata.n_vars
+            adata, "cell_type", groups=list(cell_types), method="wilcoxon", n_genes=adata.n_vars
         )
         gene_position = {gene: i for i, gene in enumerate(adata.var_names)}
-        scores = np.zeros((len(CELL_TYPES), adata.n_vars))
-        for t, cell_type in enumerate(CELL_TYPES):
+        scores = np.zeros((len(cell_types), adata.n_vars))
+        for t, cell_type in enumerate(cell_types):
             names = adata.uns["rank_genes_groups"]["names"][cell_type]
             values = adata.uns["rank_genes_groups"]["scores"][cell_type]
             scores[t, [gene_position[name] for name in names]] = values
@@ -43,11 +49,16 @@ def marker_statistics(data: SingleCellData) -> dict[str, np.ndarray]:
         cp10k.data = np.expm1(cp10k.data)
         labels = data.labels()
         means = np.vstack(
-            [np.asarray(cp10k[labels == t].mean(axis=0)).ravel() for t in range(len(CELL_TYPES))]
+            [
+                np.asarray(cp10k[labels == CELL_TYPES.index(name)].mean(axis=0)).ravel()
+                for name in cell_types
+            ]
         )
         return {"scores": scores, "means": means}
 
-    return cached_arrays("marker_statistics", {}, cells_fingerprint(data.adata.obs_names), compute)
+    config = {} if tuple(cell_types) == tuple(CELL_TYPES) else {"cell_types": list(cell_types)}
+    fingerprint = cells_fingerprint(data.adata.obs_names)
+    return cached_arrays("marker_statistics", config, fingerprint, compute)
 
 
 def select_markers(

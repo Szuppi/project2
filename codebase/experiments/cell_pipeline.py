@@ -1,0 +1,100 @@
+"""The cell-annotation blend: seed-averaged scANVI + logistic regression, temperature-scaled.
+
+Out of fold: raw scANVI probabilities of the seeds are averaged, each model is
+temperature-scaled on the pooled out-of-fold predictions, the two are linearly
+pooled with weight `scanvi_weight`, and a final temperature is fit on the
+pool. On the test set the same steps are applied with the temperatures from
+the out-of-fold fit and models refit on all training cells.
+"""
+
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
+from functools import partial
+
+import numpy as np
+
+from codebase.experiments.calibration import apply_temperature, fit_temperature
+from codebase.experiments.cross_validation import (
+    OutOfFold,
+    calibrate_out_of_fold,
+    class_frequencies,
+    fit_and_predict,
+    out_of_fold_predictions,
+    postprocess_cells,
+)
+from codebase.experiments.folds import Fold
+from codebase.experiments.pipeline import blend
+from codebase.features.io import SingleCellData
+from codebase.models.annotation.logreg import LogRegAnnotator, LogRegConfig
+from codebase.models.annotation.scanvi import ScanviAnnotator, ScanviConfig
+
+
+@dataclass
+class BlendConfig:
+    logreg: LogRegConfig = field(
+        default_factory=lambda: LogRegConfig(n_hvg=2000, C=1.0, standardise=True, seed=0)
+    )
+    scanvi: ScanviConfig = field(default_factory=lambda: ScanviConfig(n_hvg=2000, n_latent=30))
+    n_scanvi_seeds: int = 1
+    scanvi_weight: float = 0.6
+
+
+def _scanvi_seed_configs(config: BlendConfig) -> list[ScanviConfig]:
+    return [replace(config.scanvi, seed=seed) for seed in range(config.n_scanvi_seeds)]
+
+
+def _oof(name: str, model: Callable, model_config, sc, folds, log) -> OutOfFold:
+    return out_of_fold_predictions(
+        name, partial(model, model_config), asdict(model_config), sc, folds, model_config.seed, log
+    )
+
+
+def blend_out_of_fold(
+    config: BlendConfig, sc: SingleCellData, folds: list[Fold], log: Callable = print
+) -> tuple[np.ndarray, dict]:
+    """Calibrated out-of-fold blend and the temperatures needed to reproduce it on new cells."""
+    labels = sc.labels()
+    logreg_cells, logreg_t = calibrate_out_of_fold(
+        _oof("logreg", LogRegAnnotator, config.logreg, sc, folds, log), sc, "none"
+    )
+    seed_oofs = [
+        _oof("scanvi", ScanviAnnotator, c, sc, folds, log) for c in _scanvi_seed_configs(config)
+    ]
+    averaged = OutOfFold(
+        np.mean([o.probs for o in seed_oofs], axis=0), seed_oofs[0].fold, seed_oofs[0].train_priors
+    )
+    scanvi_cells, scanvi_t = calibrate_out_of_fold(averaged, sc, "none")
+
+    weights = [config.scanvi_weight, 1 - config.scanvi_weight]
+    pooled = blend([scanvi_cells, logreg_cells], weights)
+    blend_t = fit_temperature(pooled, labels)
+    temperatures = {"logreg": logreg_t, "scanvi": scanvi_t, "blend": blend_t}
+    return apply_temperature(pooled, blend_t), temperatures
+
+
+def blend_test(
+    config: BlendConfig,
+    sc: SingleCellData,
+    test_sc: SingleCellData,
+    temperatures: dict,
+) -> np.ndarray:
+    """Refit the blend's models on all training cells and predict the test cells."""
+    train_prior = class_frequencies(sc.labels())
+    _, raw = fit_and_predict(
+        partial(LogRegAnnotator, config.logreg), sc, test_sc, config.logreg.seed
+    )
+    logreg_cells = postprocess_cells(
+        raw, test_sc.samples, temperatures["logreg"], train_prior, "none"
+    )
+
+    raws = []
+    for scanvi_config in _scanvi_seed_configs(config):
+        _, raw = fit_and_predict(
+            partial(ScanviAnnotator, scanvi_config), sc, test_sc, scanvi_config.seed
+        )
+        raws.append(raw)
+    scanvi_cells = postprocess_cells(
+        np.mean(raws, axis=0), test_sc.samples, temperatures["scanvi"], train_prior, "none"
+    )
+    weights = [config.scanvi_weight, 1 - config.scanvi_weight]
+    return apply_temperature(blend([scanvi_cells, logreg_cells], weights), temperatures["blend"])
