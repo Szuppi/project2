@@ -1,6 +1,8 @@
 """Out-of-fold predictions, post-processing and fold-wise scoring.
 
-Annotation models expose `fit(SingleCellData)` and `predict_proba(SingleCellData)`.
+Annotation models expose `fit_predict(train, target)`, which fits on the labelled
+training cells and returns probabilities for the target cells; transductive
+models may also use the (unlabelled) target cells during fitting.
 Their raw out-of-fold probabilities are cached, because the post-processing
 steps (temperature scaling, prior shift) and the bulk models built on top of
 them are swept separately and do not require refitting.
@@ -75,8 +77,7 @@ def out_of_fold_predictions(
     for fold in folds:
         val = fold.val_cells(sc)
         set_global_seed(seed)
-        model = make_model().fit(sc.subset(~val))
-        probs[val] = model.predict_proba(sc.subset(val))
+        probs[val] = make_model().fit_predict(sc.subset(~val), sc.subset(val))
         accuracy = (probs[val].argmax(axis=1) == labels[val]).mean()
         log(f"  fold {fold.name}: raw accuracy {accuracy:.4f}")
 
@@ -205,5 +206,5 @@ def fit_and_predict(
     make_model: Callable[[], object], train: SingleCellData, test: SingleCellData, seed: int
 ) -> tuple[object, np.ndarray]:
     set_global_seed(seed)
-    model = make_model().fit(train)
-    return model, model.predict_proba(test)
+    model = make_model()
+    return model, model.fit_predict(train, test)

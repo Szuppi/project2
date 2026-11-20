@@ -47,6 +47,9 @@ class LogRegAnnotator:
         self.n_iter_ = int(np.max(self.model_.n_iter_))
         return self
 
+    def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
+        return self.fit(train).predict_proba(target)
+
     def predict_proba(self, data: SingleCellData) -> np.ndarray:
         """Probabilities over CELL_TYPES (columns in CELL_TYPES order)."""
         probs = np.zeros((data.adata.n_obs, len(CELL_TYPES)))
