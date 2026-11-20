@@ -48,7 +48,7 @@ COMPONENTS = {
     "knn": (KnnAnnotator, KnnConfig(n_neighbours=30, seed=SEED)),
 }
 WEIGHT_GRID = [
-    w
+    tuple(float(x) for x in w)
     for w in itertools.product(np.round(np.linspace(0, 1, 11), 1), repeat=3)
     if np.isclose(sum(w), 1)
 ]
