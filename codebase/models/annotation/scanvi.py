@@ -7,6 +7,12 @@ classifier on that latent space and is trained on labelled and unlabelled
 cells together, so the target cells shape the latent space they are
 classified in. The model is therefore transductive: it is fit for one set of
 target cells at a time.
+
+With `unlabelled_pool="target_and_test"` the Kaggle test cells join the
+unlabelled pool as well (only their expression, they have no labels). In
+cross-validation this gives the latent space the same test samples that the
+final fit sees; in the final fit, where the target already is the test set,
+nothing is added.
 """
 
 from dataclasses import dataclass
@@ -16,9 +22,10 @@ import numpy as np
 import pandas as pd
 
 from codebase.features.genes import select_hvgs
-from codebase.features.io import CELL_TYPES, SingleCellData
+from codebase.features.io import CELL_TYPES, SingleCellData, load_single_cell
 
 UNLABELLED = "Unknown"
+UNLABELLED_POOLS = ("target", "target_and_test")
 
 
 @dataclass
@@ -31,13 +38,27 @@ class ScanviConfig:
     scanvi_epochs: int = 30
     batch_size: int = 512
     seed: int = 0
+    unlabelled_pool: str = "target"
 
 
 class ScanviAnnotator:
     transductive = True
 
     def __init__(self, config: ScanviConfig):
+        if config.unlabelled_pool not in UNLABELLED_POOLS:
+            raise ValueError(f"unknown unlabelled pool {config.unlabelled_pool!r}")
         self.config = config
+
+    def _unlabelled_cells(self, train: SingleCellData, target: SingleCellData) -> SingleCellData:
+        if self.config.unlabelled_pool == "target":
+            return target
+        test = load_single_cell("test")
+        known = set(train.samples) | set(target.samples)
+        extra = test.subset(~np.isin(test.samples, list(known)))
+        if extra.adata.n_obs == 0:
+            return target
+        merged = ad.concat([target.adata, extra.adata], join="inner")
+        return SingleCellData(merged)
 
     def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
         import scvi
@@ -46,17 +67,21 @@ class ScanviAnnotator:
         scvi.settings.dl_num_workers = 0
 
         genes = select_hvgs(train.adata, self.config.n_hvg)
+        unlabelled = self._unlabelled_cells(train, target)
         labels = np.concatenate(
-            [train.adata.obs["cell_type"].astype(str).to_numpy(), [UNLABELLED] * target.adata.n_obs]
+            [
+                train.adata.obs["cell_type"].astype(str).to_numpy(),
+                [UNLABELLED] * unlabelled.adata.n_obs,
+            ]
         )
         obs = pd.DataFrame(
             {
-                "sample": np.concatenate([train.samples, target.samples]),
+                "sample": np.concatenate([train.samples, unlabelled.samples]),
                 "label": pd.Categorical(labels, categories=CELL_TYPES + [UNLABELLED]),
             },
-            index=np.concatenate([train.adata.obs_names, target.adata.obs_names]),
+            index=np.concatenate([train.adata.obs_names, unlabelled.adata.obs_names]),
         )
-        counts = ad.concat([train.adata[:, genes], target.adata[:, genes]]).X
+        counts = ad.concat([train.adata[:, genes], unlabelled.adata[:, genes]]).X
         adata = ad.AnnData(counts, obs=obs)
 
         scvi.model.SCVI.setup_anndata(adata, batch_key="sample", labels_key="label")
@@ -83,6 +108,7 @@ class ScanviAnnotator:
             devices=1,
             enable_progress_bar=False,
         )
-        target_index = np.arange(train.adata.n_obs, adata.n_obs)
+        # the target cells come first in the unlabelled block
+        target_index = np.arange(train.adata.n_obs, train.adata.n_obs + target.adata.n_obs)
         probs = scanvi.predict(adata, indices=target_index, soft=True)
         return probs[CELL_TYPES].to_numpy()
