@@ -113,6 +113,7 @@ class SignatureDeconvolver:
                 for sample in train_bulk.metadata["sample"].unique()
             }
             signatures = {b: per_sample[train_bulk.metadata.loc[b, "sample"]] for b in bulk_ids}
+        self.training_signatures_ = signatures
         self.bias_ = fit_gene_bias(train_bulk, bulk_ids, signatures)
         self.residual_var_ = residual_variance(train_bulk, bulk_ids, signatures, self.bias_)
         return self
@@ -153,15 +154,17 @@ class SignatureDeconvolver:
         n_markers: int | None,
         fold_change: float | None,
         config: WCLSConfig,
+        residual_var: np.ndarray | None = None,
     ) -> pd.DataFrame:
+        """W-CLS proportions; `residual_var` replaces the variances from the training bulks."""
         genes = self.selected_genes(n_markers, fold_change)
+        if residual_var is None:
+            residual_var = self.residual_var_
         rows = {}
         for bulk_id, (y, signature, prior) in prepared.items():
             y_genes, signature_genes = y[genes], signature[genes]
             expected = signature_genes @ prior
-            weights = gene_weights(
-                config.weighting, expected / expected.sum(), self.residual_var_[genes]
-            )
+            weights = gene_weights(config.weighting, expected / expected.sum(), residual_var[genes])
             rows[bulk_id] = deconvolve(y_genes, signature_genes, prior, config.lam, weights)
         return pd.DataFrame.from_dict(rows, orient="index", columns=CELL_TYPES)
 
