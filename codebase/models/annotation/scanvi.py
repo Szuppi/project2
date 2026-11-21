@@ -84,6 +84,12 @@ class ScanviAnnotator:
         counts = ad.concat([train.adata[:, genes], unlabelled.adata[:, genes]]).X
         adata = ad.AnnData(counts, obs=obs)
 
+        # BatchNorm cannot train on a last mini-batch of a single cell; the batches are
+        # shuffled every epoch, so dropping it leaves out a different cell each time
+        loader_kwargs = {}
+        if adata.n_obs % self.config.batch_size == 1:
+            loader_kwargs = {"datasplitter_kwargs": {"drop_last": True}}
+
         scvi.model.SCVI.setup_anndata(adata, batch_key="sample", labels_key="label")
         vae = scvi.model.SCVI(
             adata,
@@ -98,6 +104,7 @@ class ScanviAnnotator:
             accelerator="gpu",
             devices=1,
             enable_progress_bar=False,
+            **loader_kwargs,
         )
         scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
         scanvi.train(
@@ -107,6 +114,7 @@ class ScanviAnnotator:
             accelerator="gpu",
             devices=1,
             enable_progress_bar=False,
+            **loader_kwargs,
         )
         # the target cells come first in the unlabelled block
         target_index = np.arange(train.adata.n_obs, train.adata.n_obs + target.adata.n_obs)
