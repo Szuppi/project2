@@ -1,0 +1,56 @@
+{
+  "seeds5_w0.9_beta0.25": {
+    "delta_S_pooled": -0.00011111116056194276,
+    "folds_not_worse": 3,
+    "delta_S_pooled_without_P2": 0.00012725205324832373,
+    "accepted": false
+  },
+  "seeds5_w1.0_beta0.25": {
+    "delta_S_pooled": 0.00012219545738902104,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": 0.0005790711979468607,
+    "accepted": false
+  },
+  "seeds5_w0.8_beta0.1": {
+    "delta_S_pooled": 0.000276658924622801,
+    "folds_not_worse": 1,
+    "delta_S_pooled_without_P2": 0.0007029772983967522,
+    "accepted": false
+  },
+  "seeds5_w0.9_beta0.1": {
+    "delta_S_pooled": 0.00031289461076946384,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": 0.00093894285984579,
+    "accepted": false
+  },
+  "seeds5_w0.7_beta0.25": {
+    "delta_S_pooled": 0.0005109108309852908,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": 0.00022320422348059282,
+    "accepted": false
+  },
+  "seeds5_w0.7_beta0.1": {
+    "delta_S_pooled": 0.0007744631727299375,
+    "folds_not_worse": 1,
+    "delta_S_pooled_without_P2": 0.00094802948880858,
+    "accepted": false
+  },
+  "seeds5_w1.0_beta0.1": {
+    "delta_S_pooled": 0.0008309422471347652,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": 0.0016152978090124698,
+    "accepted": false
+  },
+  "seeds5_w0.9_beta0.4": {
+    "delta_S_pooled": 0.0008967460780168815,
+    "folds_not_worse": 3,
+    "delta_S_pooled_without_P2": 9.906430305781089e-05,
+    "accepted": false
+  },
+  "seeds15_w0.8_beta0.25": {
+    "delta_S_pooled": 0.000997951611956878,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": 0.0010804950697153454,
+    "accepted": false
+  }
+}

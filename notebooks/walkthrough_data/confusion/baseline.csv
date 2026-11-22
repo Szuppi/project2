@@ -1,0 +1,10 @@
+,T_cells,B_cells,Endothelial_cells,Fibroblasts,Plasmablasts,Myofibroblasts,NK_cells,Myeloid_cells,Mast_cells
+T_cells,10590,40,0,1,8,126,307,5,3
+B_cells,32,2701,0,0,8,2,0,4,0
+Endothelial_cells,3,0,358,4,1,0,0,1,2
+Fibroblasts,0,0,0,1634,2,10,0,1,5
+Plasmablasts,14,5,0,0,1331,2,1,0,0
+Myofibroblasts,110,1,0,56,2,163,3,2,6
+NK_cells,303,0,0,0,2,5,963,1,0
+Myeloid_cells,6,2,1,0,1,2,4,1626,4
+Mast_cells,2,0,0,0,0,2,3,0,727

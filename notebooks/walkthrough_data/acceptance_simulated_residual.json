@@ -1,0 +1,20 @@
+{
+  "weights_simulation_corr0": {
+    "delta_S_pooled": -8.291763945789815e-05,
+    "folds_not_worse": 2,
+    "delta_S_pooled_without_P2": -0.001044978817920178,
+    "accepted": false
+  },
+  "weights_simulation_corr1": {
+    "delta_S_pooled": 1.780943169096133e-05,
+    "folds_not_worse": 1,
+    "delta_S_pooled_without_P2": -0.000923492812775345,
+    "accepted": false
+  },
+  "weights_real_corr1": {
+    "delta_S_pooled": 5.355802244617902e-05,
+    "folds_not_worse": 4,
+    "delta_S_pooled_without_P2": 6.45958441582023e-05,
+    "accepted": false
+  }
+}
