@@ -32,7 +32,6 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.cell_pipeline import blend_out_of_fold
 from codebase.experiments.cross_validation import (
     OutOfFold,
@@ -41,17 +40,12 @@ from codebase.experiments.cross_validation import (
     out_of_fold_predictions,
 )
 from codebase.experiments.folds import leave_one_patient_out
-from codebase.experiments.pipeline import blend, score_pipeline
+from codebase.experiments.pipeline import score_pipeline
+from codebase.experiments.seed_screen import Downstream, blended
 from codebase.experiments.sweep import Sweep
 from codebase.experiments.test_similarity import TEST_SIMILARITY_WEIGHTS, weighted_pooled_score
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
-from codebase.models.annotation.cytotoxic import NK_T, CytotoxicSpecialist, gate_weights
 from codebase.models.annotation.logreg import LogRegAnnotator
-from codebase.models.annotation.specialist import (
-    GroupSpecialist,
-    refine_with_specialist,
-    specialist_cache_config,
-)
 from codebase.paths import SWEEP_OUTPUT_DIR
 
 LATENT_DIR = SWEEP_OUTPUT_DIR / "2026_11_23_kl_warmup" / "latents"
@@ -66,34 +60,6 @@ HEADS = {
     ),
 }
 SPACES = ["scanvi", "scvi"]
-
-
-class Downstream:
-    """The steps of run_submission.py after the blend, on out-of-fold predictions."""
-
-    def __init__(self, sc, folds):
-        self.sc, self.folds, self.labels = sc, folds, sc.labels()
-        specialist = partial(
-            GroupSpecialist, CONFIG.specialist, stress_feature=CONFIG.stress_feature
-        )
-        cache = specialist_cache_config(CONFIG.specialist, stress_feature=CONFIG.stress_feature)
-        self.specialist = out_of_fold_predictions(
-            "specialist", specialist, cache, sc, folds, CONFIG.specialist.seed
-        ).probs
-        cytotoxic = partial(CytotoxicSpecialist, CONFIG.cytotoxic)
-        self.cytotoxic = out_of_fold_predictions(
-            "cytotoxic", cytotoxic, asdict(CONFIG.cytotoxic), sc, folds, CONFIG.cytotoxic.seed
-        ).probs
-        self.gate = gate_weights(sc, CONFIG.cytotoxic.gate)
-
-    def __call__(self, base: np.ndarray) -> np.ndarray:
-        refined = refine_with_specialist(
-            base, self.specialist, CONFIG.specialist.group, CONFIG.beta
-        )
-        refined = refine_with_specialist(
-            refined, self.cytotoxic, NK_T, CONFIG.cytotoxic_beta, self.gate
-        )
-        return apply_temperature(refined, fit_temperature(refined, self.labels))
 
 
 def head_out_of_fold(sc, folds, latent_dir: Path, space: str, head) -> tuple[OutOfFold, OutOfFold]:
@@ -140,7 +106,7 @@ def main() -> None:
     sc, bulk = load_single_cell("train"), load_bulk("train")
     folds = leave_one_patient_out(sc)
     labels = sc.labels()
-    downstream = Downstream(sc, folds)
+    downstream = Downstream(CONFIG, sc, folds)
 
     if not sweep.is_done("reference_15_seeds"):
         base, _ = blend_out_of_fold(CONFIG.blend, sc, folds, sweep.log.info)
@@ -177,11 +143,11 @@ def main() -> None:
                         if sweep.is_done(label):
                             continue
                         rest = 1 - head_weight
-                        pooled = blend(
+                        base = blended(
                             [scanvi_cells, logreg_cells, head_cells],
                             [weight * rest, (1 - weight) * rest, head_weight],
+                            labels,
                         )
-                        base = apply_temperature(pooled, fit_temperature(pooled, labels))
                         config = {
                             "variant": variant,
                             "seed": seed,

@@ -18,6 +18,12 @@ The KL term of both models is warmed up linearly over `scvi_kl_warmup` and
 `scanvi_kl_warmup` epochs (None: full weight from the first epoch). The
 default of 400 is the scvi-tools default; with 200 scVI epochs the warm-up
 stops halfway (KL weight 0.5), and scANVI fine-tuning restarts it from 0.
+
+`use_batch_norm`, `use_layer_norm`, `encode_covariates` and `dropout_rate`
+set the scVI architecture, which scANVI inherits. The defaults are those of
+scvi-tools; scArches uses layer norm only, covariates in the encoder and
+dropout 0.2, so that a cell's encoding does not depend on the other cells of
+its mini-batch.
 """
 
 from dataclasses import dataclass
@@ -46,6 +52,10 @@ class ScanviConfig:
     unlabelled_pool: str = "target"
     scvi_kl_warmup: int | None = 400
     scanvi_kl_warmup: int | None = 400
+    use_batch_norm: str = "both"
+    use_layer_norm: str = "none"
+    encode_covariates: bool = False
+    dropout_rate: float = 0.1
 
 
 class ScanviAnnotator:
@@ -104,6 +114,10 @@ class ScanviAnnotator:
             n_latent=self.config.n_latent,
             n_layers=self.config.n_layers,
             gene_likelihood=self.config.gene_likelihood,
+            use_batch_norm=self.config.use_batch_norm,
+            use_layer_norm=self.config.use_layer_norm,
+            encode_covariates=self.config.encode_covariates,
+            dropout_rate=self.config.dropout_rate,
         )
         vae.train(
             max_epochs=self.config.scvi_epochs,

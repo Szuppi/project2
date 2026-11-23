@@ -24,9 +24,15 @@ def test_default_kl_warmup_keeps_the_old_key():
     assert cache_key("scanvi_test", config, "cells") == cache_key("scanvi_test", old, "cells")
 
 
-def test_changed_kl_warmup_changes_the_key():
+def test_changed_options_change_the_key():
     default = asdict(ScanviConfig())
-    for changed in [{"scanvi_kl_warmup": None}, {"scvi_kl_warmup": 100}]:
+    for changed in [
+        {"scanvi_kl_warmup": None},
+        {"scvi_kl_warmup": 100},
+        {"use_batch_norm": "none", "use_layer_norm": "both"},
+        {"encode_covariates": True},
+        {"dropout_rate": 0.2},
+    ]:
         config = asdict(replace(ScanviConfig(), **changed))
         assert cache_key("scanvi_test", config, "cells") != cache_key(
             "scanvi_test", default, "cells"

@@ -18,7 +18,14 @@ from codebase.paths import FEATURE_CACHE_DIR
 # Options added after cache entries already existed, with the value that reproduces the
 # earlier behaviour. A configuration that keeps this value is hashed without the option,
 # so it still finds the entries written before the option was introduced.
-KEY_OMITTED_DEFAULTS = {"scvi_kl_warmup": 400, "scanvi_kl_warmup": 400}
+KEY_OMITTED_DEFAULTS = {
+    "scvi_kl_warmup": 400,
+    "scanvi_kl_warmup": 400,
+    "use_batch_norm": "both",
+    "use_layer_norm": "none",
+    "encode_covariates": False,
+    "dropout_rate": 0.1,
+}
 
 
 def key_config(config: dict) -> dict:
