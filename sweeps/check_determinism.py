@@ -5,8 +5,8 @@ stratified 20 % of the training cells, all test cells) is run twice, each time
 in a fresh process with an empty cache, and the two submission files must be
 byte-identical. The reduced run goes through every component of the full
 pipeline: cross-validated scANVI and logistic regression, temperature fits,
-the specialist, the per-patient scANVI fits on the test set and the bulk
-deconvolution. It takes about 5 minutes on one GPU.
+both specialists (with the stress feature and the cytotoxic gate), the
+per-patient scANVI fits on the test set and the bulk deconvolution. It takes about 5 minutes on one GPU.
 
 What it cannot show: randomness in a code path that only the full
 configuration reaches, and equality across different GPUs, drivers or library
