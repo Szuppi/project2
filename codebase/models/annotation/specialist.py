@@ -12,7 +12,9 @@ unchanged. The specialist sees genes chosen for G (Wilcoxon one-vs-rest within
 G on the training cells), or a gene set without per-type ranking (the highly
 variable genes of the base logistic regression, or every gene), and,
 optionally, curated module scores and the within-sample z-scored stress
-score (`stress.sample_zscored_stress`). Genes can be excluded from the inputs (e.g.
+score (`stress.sample_zscored_stress`). The gene features can have the
+composition-unexplained mean shift of every sample removed
+(`composition_shift.CompositionShift`). Genes can be excluded from the inputs (e.g.
 the dissociation-stress genes); module scores are not affected by the exclusion.
 
 With per-cell `weights` in [0, 1], `refine_with_specialist` mixes with
@@ -30,6 +32,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from codebase.features.cache import cells_fingerprint
+from codebase.features.composition_shift import CompositionShift
 from codebase.features.genes import GeneScaler, select_hvgs
 from codebase.features.io import CELL_TYPES, SingleCellData
 from codebase.features.markers import marker_statistics
@@ -71,16 +74,23 @@ class GroupSpecialist:
         config: SpecialistConfig,
         excluded_genes: tuple[str, ...] = (),
         stress_feature: bool = False,
+        composition_shift: CompositionShift | None = None,
     ):
         self.config = config
         self.excluded_genes = tuple(excluded_genes)
         self.stress_feature = stress_feature
+        self.composition_shift = composition_shift
 
-    def _raw_features(self, data: SingleCellData, keep: np.ndarray) -> np.ndarray:
-        """Features of the cells `keep` of `data`; the stress score is z-scored on all of `data`."""
+    def _raw_features(
+        self, data: SingleCellData, keep: np.ndarray, genes: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Features of the cells `keep` of `data`; the stress score is z-scored on all of `data`.
+
+        `genes` replaces the log-CP10k of the selected genes of all cells of `data`.
+        """
         subset = data.subset(keep)
         normalised = log_cp10k(subset.adata.X)
-        blocks = [normalised[:, self.genes_].toarray()]
+        blocks = [normalised[:, self.genes_].toarray() if genes is None else genes[keep]]
         if self.config.use_modules:
             blocks.append(module_scores(normalised, subset.adata.var_names))
         if self.stress_feature:
@@ -107,13 +117,20 @@ class GroupSpecialist:
         group_train = train.subset(in_group)
 
         self.genes_ = self._select_genes(train, group_train)
+        train_genes = target_genes = None
+        if self.composition_shift is not None:
+            train_genes, target_genes = self.composition_shift.gene_blocks(
+                train, target, self.genes_
+            )
 
-        train_features = self._raw_features(train, in_group)
+        train_features = self._raw_features(train, in_group, train_genes)
         fingerprint = cells_fingerprint(group_train.adata.obs_names) + str(self.config)
         if self.excluded_genes:
             fingerprint += "excluded" + cells_fingerprint(self.excluded_genes)
         if self.stress_feature:
             fingerprint += "stress"
+        if self.composition_shift is not None:
+            fingerprint += f"shift{self.composition_shift.gamma:g}"
         self.scaler_ = GeneScaler().fit(train_features, fingerprint)
 
         self.model_ = LogisticRegression(
@@ -123,7 +140,7 @@ class GroupSpecialist:
 
         probs = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
         target_features = self.scaler_.transform(
-            self._raw_features(target, np.ones(target.adata.n_obs, dtype=bool))
+            self._raw_features(target, np.ones(target.adata.n_obs, dtype=bool), target_genes)
         )
         probs[:, self.model_.classes_] = self.model_.predict_proba(target_features)
         return probs

@@ -26,7 +26,9 @@ genes are not in the panel and are left out.
 TRDC is left out of both modules because NK cells transcribe it as well; it
 can still enter through the ranked genes. The decision scores of pretrained
 CellTypist models can be added as further features (`celltypist_models`), and
-so can the within-sample z-scored stress score (`stress_feature`).
+so can the within-sample z-scored stress score (`stress_feature`). The gene
+features can have the composition-unexplained mean shift of every sample
+removed (`composition_shift.CompositionShift`, a constructor argument).
 """
 
 from dataclasses import dataclass, field
@@ -36,6 +38,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 
 from codebase.features.cache import cells_fingerprint
+from codebase.features.composition_shift import CompositionShift
 from codebase.features.genes import GeneScaler
 from codebase.features.io import CELL_TYPES, SingleCellData
 from codebase.features.markers import marker_statistics
@@ -86,12 +89,15 @@ class CytotoxicConfig:
 
 
 class CytotoxicSpecialist:
-    def __init__(self, config: CytotoxicConfig):
+    def __init__(self, config: CytotoxicConfig, composition_shift: CompositionShift | None = None):
         self.config = config
+        self.composition_shift = composition_shift
 
-    def _raw_features(self, data: SingleCellData, stress: np.ndarray) -> np.ndarray:
+    def _raw_features(
+        self, data: SingleCellData, stress: np.ndarray, genes: np.ndarray | None = None
+    ) -> np.ndarray:
         normalised = log_cp10k(data.adata.X)
-        blocks = [normalised[:, self.genes_].toarray()]
+        blocks = [normalised[:, self.genes_].toarray() if genes is None else genes]
         if self.config.use_modules:
             blocks.append(module_scores(normalised, data.adata.var_names, IDENTITY_MODULES))
         if self.config.celltypist_models:
@@ -118,11 +124,19 @@ class CytotoxicSpecialist:
         pair_train = train.subset(selected)
 
         self.genes_ = self._select_genes(pair_train)
+        train_genes = target_genes = None
+        if self.composition_shift is not None:
+            train_genes, target_genes = self.composition_shift.gene_blocks(
+                train, target, self.genes_
+            )
+            train_genes = train_genes[selected]
         stress = self._stress(train)
         train_features = self._raw_features(
-            pair_train, None if stress is None else stress[selected]
+            pair_train, None if stress is None else stress[selected], train_genes
         )
         fingerprint = cells_fingerprint(pair_train.adata.obs_names) + str(self.config)
+        if self.composition_shift is not None:
+            fingerprint += f"shift{self.composition_shift.gamma:g}"
         self.scaler_ = GeneScaler().fit(train_features, fingerprint)
 
         self.model_ = LogisticRegression(
@@ -135,6 +149,8 @@ class CytotoxicSpecialist:
         )
 
         probs = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
-        target_features = self.scaler_.transform(self._raw_features(target, self._stress(target)))
+        target_features = self.scaler_.transform(
+            self._raw_features(target, self._stress(target), target_genes)
+        )
         probs[:, self.model_.classes_] = self.model_.predict_proba(target_features)
         return probs
