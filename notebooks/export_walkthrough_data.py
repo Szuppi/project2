@@ -88,6 +88,10 @@ def export_compositions(sc, test_sc) -> None:
     train.insert(0, "patient", pd.Series(sc.patients, index=sc.samples).groupby(level=0).first())
     train.rename_axis("sample").to_csv(OUT / "train_cell_counts.csv")
 
+    with np.load(SWEEP_OUTPUT_DIR / CONFUSIONS["submitted"] / "oof_cells.npz") as stored:
+        oof = pd.DataFrame(stored["probs"], columns=CELL_TYPES).groupby(sc.samples).mean()
+    oof.rename_axis("sample").to_csv(OUT / "train_predicted_composition.csv")
+
     submitted = "2026_11_21_final_fit_protocols/seeds15_w0.8_beta0.25_per_patient"
     with np.load(SWEEP_OUTPUT_DIR / submitted / "test_cells.npz") as stored:
         probs = stored["probs"]
