@@ -4,7 +4,7 @@ import pandas as pd
 import scipy.sparse as sp
 
 from codebase.features.io import CELL_TYPES, SingleCellData
-from codebase.features.stress import stress_genes
+from codebase.features.stress import sample_zscored_stress, stress_genes
 from codebase.models.annotation.cytotoxic import GATE_CD3, GATE_CYTOTOXIC, gate_weights
 from codebase.models.annotation.specialist import refine_with_specialist
 
@@ -93,3 +93,17 @@ def test_log_pool_adds_log_odds_and_keeps_the_pair_mass():
     assert np.isclose(np.log(refined[0, nk] / refined[0, t]), expected_log_odds)
     assert np.isclose(refined[0, [t, nk]].sum(), 0.6)
     assert np.allclose(np.delete(refined, [t, nk], axis=1), 0.05)
+
+
+def test_stress_score_is_zscored_within_each_sample():
+    rng = np.random.default_rng(3)
+    genes = [*stress_genes("curated")[:4], "ACTB", "CD3D"]
+    counts = rng.poisson(3.0, size=(40, len(genes))).astype(np.float32)
+    counts[20:, :4] *= 4  # the second sample is more stressed
+    adata = ad.AnnData(sp.csr_matrix(counts))
+    adata.var_names = genes
+    adata.obs_names = [f"c{i}" for i in range(40)]
+    adata.obs["sample"] = ["a"] * 20 + ["b"] * 20
+    z = sample_zscored_stress(SingleCellData(adata))
+    for block in (z[:20], z[20:]):
+        assert np.isclose(block.mean(), 0, atol=1e-6) and np.isclose(block.std(), 1)

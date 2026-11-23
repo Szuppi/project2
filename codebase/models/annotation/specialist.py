@@ -11,7 +11,8 @@ where q is the specialist's distribution over G. Classes outside G are left
 unchanged. The specialist sees genes chosen for G (Wilcoxon one-vs-rest within
 G on the training cells), or a gene set without per-type ranking (the highly
 variable genes of the base logistic regression, or every gene), and,
-optionally, curated module scores. Genes can be excluded from the inputs (e.g.
+optionally, curated module scores and the within-sample z-scored stress
+score (`stress.sample_zscored_stress`). Genes can be excluded from the inputs (e.g.
 the dissociation-stress genes); module scores are not affected by the exclusion.
 
 With per-cell `weights` in [0, 1], `refine_with_specialist` mixes with
@@ -22,7 +23,7 @@ base_cond^(1 - beta) * q^beta renormalised within G, which adds the two
 models' log-odds rather than their probabilities.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 import numpy as np
@@ -34,6 +35,7 @@ from codebase.features.io import CELL_TYPES, SingleCellData
 from codebase.features.markers import marker_statistics
 from codebase.features.modules import module_scores
 from codebase.features.normalise import log_cp10k
+from codebase.features.stress import sample_zscored_stress
 
 LYMPHOID_CONFUSION = ("T_cells", "NK_cells", "Myofibroblasts")
 N_HVG = 2000  # gene count of the base logistic regression
@@ -51,17 +53,39 @@ class SpecialistConfig:
     seed: int = 0
 
 
+def specialist_cache_config(
+    config: SpecialistConfig, excluded_genes: tuple[str, ...] = (), stress_feature: bool = False
+) -> dict:
+    """Prediction-cache config of a GroupSpecialist; the defaults give `asdict(config)`."""
+    cache_config = asdict(config)
+    if excluded_genes:
+        cache_config["excluded_genes"] = list(excluded_genes)
+    if stress_feature:
+        cache_config["stress_feature"] = True
+    return cache_config
+
+
 class GroupSpecialist:
-    def __init__(self, config: SpecialistConfig, excluded_genes: tuple[str, ...] = ()):
+    def __init__(
+        self,
+        config: SpecialistConfig,
+        excluded_genes: tuple[str, ...] = (),
+        stress_feature: bool = False,
+    ):
         self.config = config
         self.excluded_genes = tuple(excluded_genes)
+        self.stress_feature = stress_feature
 
-    def _features(self, data: SingleCellData) -> np.ndarray:
-        normalised = log_cp10k(data.adata.X)
+    def _raw_features(self, data: SingleCellData, keep: np.ndarray) -> np.ndarray:
+        """Features of the cells `keep` of `data`; the stress score is z-scored on all of `data`."""
+        subset = data.subset(keep)
+        normalised = log_cp10k(subset.adata.X)
         blocks = [normalised[:, self.genes_].toarray()]
         if self.config.use_modules:
-            blocks.append(module_scores(normalised, data.adata.var_names))
-        return self.scaler_.transform(np.hstack(blocks))
+            blocks.append(module_scores(normalised, subset.adata.var_names))
+        if self.stress_feature:
+            blocks.append(sample_zscored_stress(data)[keep, None])
+        return np.hstack(blocks)
 
     def _select_genes(self, train: SingleCellData, group_train: SingleCellData) -> np.ndarray:
         n_genes = self.config.n_genes_per_type
@@ -84,14 +108,12 @@ class GroupSpecialist:
 
         self.genes_ = self._select_genes(train, group_train)
 
-        normalised = log_cp10k(group_train.adata.X)
-        blocks = [normalised[:, self.genes_].toarray()]
-        if self.config.use_modules:
-            blocks.append(module_scores(normalised, group_train.adata.var_names))
-        train_features = np.hstack(blocks)
+        train_features = self._raw_features(train, in_group)
         fingerprint = cells_fingerprint(group_train.adata.obs_names) + str(self.config)
         if self.excluded_genes:
             fingerprint += "excluded" + cells_fingerprint(self.excluded_genes)
+        if self.stress_feature:
+            fingerprint += "stress"
         self.scaler_ = GeneScaler().fit(train_features, fingerprint)
 
         self.model_ = LogisticRegression(
@@ -100,7 +122,10 @@ class GroupSpecialist:
         self.model_.fit(self.scaler_.transform(train_features), group_train.labels())
 
         probs = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
-        probs[:, self.model_.classes_] = self.model_.predict_proba(self._features(target))
+        target_features = self.scaler_.transform(
+            self._raw_features(target, np.ones(target.adata.n_obs, dtype=bool))
+        )
+        probs[:, self.model_.classes_] = self.model_.predict_proba(target_features)
         return probs
 
 

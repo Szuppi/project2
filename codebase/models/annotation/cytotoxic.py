@@ -21,9 +21,12 @@ weight. Features are the top Wilcoxon genes per type (T vs NK, ranked on the
 fold's gated training cells only) and, optionally, two identity modules: the
 CD3/TCR complex and co-receptors against NK receptors and the Fc receptor
 signalling chain. Of the NK markers commonly listed (e.g. PanglaoDB, NK
-cell), KLRF1, NCR1, NCAM1, SH2D1B and the KIR genes are not in the panel.
+cell), KLRF1, NCR1, NCAM1, SH2D1B, FGFBP2, CX3CR1, TBX21, EOMES and the KIR
+genes are not in the panel and are left out.
 TRDC is left out of both modules because NK cells transcribe it as well; it
-can still enter through the ranked genes.
+can still enter through the ranked genes. The decision scores of pretrained
+CellTypist models can be added as further features (`celltypist_models`), and
+so can the within-sample z-scored stress score (`stress_feature`).
 """
 
 from dataclasses import dataclass, field
@@ -38,13 +41,15 @@ from codebase.features.io import CELL_TYPES, SingleCellData
 from codebase.features.markers import marker_statistics
 from codebase.features.modules import module_scores
 from codebase.features.normalise import log_cp10k
+from codebase.features.stress import sample_zscored_stress
+from codebase.models.annotation.celltypist_stack import celltypist_features
 
 NK_T = ("T_cells", "NK_cells")
 GATE_CD3 = ("CD3D", "CD3E", "CD3G")
 GATE_CYTOTOXIC = ("NKG7", "GNLY", "KLRD1", "PRF1", "GZMB")
 IDENTITY_MODULES = {
     "t_identity": ["CD3D", "CD3E", "CD3G", "TRAC", "TRBC1", "TRBC2", "CD2", "CD5", "CD6", "CD28"],
-    "nk_identity": ["KLRF1", "KLRD1", "KLRC1", "FCER1G", "TYROBP", "NCR1", "NCR3", "FCGR3A"],
+    "nk_identity": ["KLRD1", "KLRC1", "FCER1G", "TYROBP", "NCR3", "FCGR3A"],
 }
 
 
@@ -74,6 +79,8 @@ class CytotoxicConfig:
     use_modules: bool = False
     C: float = 0.01
     excluded_genes: tuple[str, ...] = field(default=())
+    celltypist_models: tuple[str, ...] = field(default=())
+    stress_feature: bool = False
     max_iter: int = 2000
     seed: int = 0
 
@@ -82,12 +89,19 @@ class CytotoxicSpecialist:
     def __init__(self, config: CytotoxicConfig):
         self.config = config
 
-    def _raw_features(self, data: SingleCellData) -> np.ndarray:
+    def _raw_features(self, data: SingleCellData, stress: np.ndarray) -> np.ndarray:
         normalised = log_cp10k(data.adata.X)
         blocks = [normalised[:, self.genes_].toarray()]
         if self.config.use_modules:
             blocks.append(module_scores(normalised, data.adata.var_names, IDENTITY_MODULES))
+        if self.config.celltypist_models:
+            blocks.append(celltypist_features(data, self.config.celltypist_models))
+        if self.config.stress_feature:
+            blocks.append(stress[:, None])
         return np.hstack(blocks)
+
+    def _stress(self, data: SingleCellData) -> np.ndarray | None:
+        return sample_zscored_stress(data) if self.config.stress_feature else None
 
     def _select_genes(self, ranked: SingleCellData) -> np.ndarray:
         allowed = ~np.isin(ranked.adata.var_names, self.config.excluded_genes)
@@ -104,7 +118,10 @@ class CytotoxicSpecialist:
         pair_train = train.subset(selected)
 
         self.genes_ = self._select_genes(pair_train)
-        train_features = self._raw_features(pair_train)
+        stress = self._stress(train)
+        train_features = self._raw_features(
+            pair_train, None if stress is None else stress[selected]
+        )
         fingerprint = cells_fingerprint(pair_train.adata.obs_names) + str(self.config)
         self.scaler_ = GeneScaler().fit(train_features, fingerprint)
 
@@ -118,6 +135,6 @@ class CytotoxicSpecialist:
         )
 
         probs = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
-        target_features = self.scaler_.transform(self._raw_features(target))
+        target_features = self.scaler_.transform(self._raw_features(target, self._stress(target)))
         probs[:, self.model_.classes_] = self.model_.predict_proba(target_features)
         return probs
