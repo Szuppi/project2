@@ -20,6 +20,7 @@ from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.folds import Fold
 from codebase.experiments.metrics import annotation_diagnostics, competition_score
 from codebase.experiments.seeding import set_global_seed
+from codebase.features.cache import key_config
 from codebase.features.io import CELL_TYPES, BulkData, SingleCellData, data_checksums
 from codebase.models.annotation.prior_shift import em_prior_shift_per_sample
 from codebase.paths import PREDICTION_CACHE_DIR
@@ -40,7 +41,7 @@ def _cache_dir(model_name: str, config: dict, folds: list[Fold], seed: int):
     payload = json.dumps(
         {
             "model": model_name,
-            "config": config,
+            "config": key_config(config),
             "folds": [fold.val_patients for fold in folds],
             "seed": seed,
             "data": data_checksums(),

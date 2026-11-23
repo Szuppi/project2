@@ -13,6 +13,11 @@ unlabelled pool as well (only their expression, they have no labels). In
 cross-validation this gives the latent space the same test samples that the
 final fit sees; in the final fit, where the target already is the test set,
 nothing is added.
+
+The KL term of both models is warmed up linearly over `scvi_kl_warmup` and
+`scanvi_kl_warmup` epochs (None: full weight from the first epoch). The
+default of 400 is the scvi-tools default; with 200 scVI epochs the warm-up
+stops halfway (KL weight 0.5), and scANVI fine-tuning restarts it from 0.
 """
 
 from dataclasses import dataclass
@@ -39,6 +44,8 @@ class ScanviConfig:
     batch_size: int = 512
     seed: int = 0
     unlabelled_pool: str = "target"
+    scvi_kl_warmup: int | None = 400
+    scanvi_kl_warmup: int | None = 400
 
 
 class ScanviAnnotator:
@@ -105,6 +112,7 @@ class ScanviAnnotator:
             accelerator="gpu",
             devices=1,
             enable_progress_bar=False,
+            plan_kwargs={"n_epochs_kl_warmup": self.config.scvi_kl_warmup},
             **loader_kwargs,
         )
         scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
@@ -115,6 +123,7 @@ class ScanviAnnotator:
             accelerator="gpu",
             devices=1,
             enable_progress_bar=False,
+            plan_kwargs={"n_epochs_kl_warmup": self.config.scanvi_kl_warmup},
             **loader_kwargs,
         )
         return vae, scanvi, adata
