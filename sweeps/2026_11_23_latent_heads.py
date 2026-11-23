@@ -1,14 +1,20 @@
 """Classifier heads on the scVI and scANVI latent spaces as extra blend members.
 
 2026_11_23_kl_warmup stores, for every trained fold, the latent
-representations of the training and the held-out cells. Here a multinomial
-logistic regression (standardised latent, lbfgs) and a distance-weighted kNN
-are fit on the training cells' latent coordinates and predict the held-out
-cells, which gives out-of-fold probabilities without retraining scVI. Each head
-is temperature-scaled like the other models and added to the one-seed blend of
-2026_11_23_kl_warmup (scANVI seed s + logistic regression, then the C 0.01
-specialist at beta 0.25, all temperatures refit) with weight h, the other two
-members keeping their ratio.
+representations of the training and the held-out cells. Here a distance-
+weighted kNN or a multinomial logistic regression (standardised latent,
+lbfgs) is fit on the training cells' latent coordinates and predicts the
+held-out cells, which gives out-of-fold probabilities without retraining
+scVI. Each head is temperature-scaled like the other models and added to the
+one-seed blend (scANVI seed s + logistic regression) with weight h, the other
+two members keeping their ratio. The downstream steps are those of
+run_submission.py: the group specialist with the stress feature, the
+cytotoxic NK vs T specialist, all temperatures refit.
+
+The pre-registered comparison is kNN k 30 on the scANVI latent at h 0.3
+against h 0 (the same seed without a head). As a check of the downstream
+steps, the cached 15-seed default blend is scored with them as well; it must
+give the out-of-fold score of run_submission.py.
 
 Run with the KL variant whose latents to use as the first argument and the
 seeds as the remaining ones.
@@ -20,12 +26,14 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+from run_submission import SubmissionConfig
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from codebase.experiments.calibration import apply_temperature, fit_temperature
+from codebase.experiments.cell_pipeline import blend_out_of_fold
 from codebase.experiments.cross_validation import (
     OutOfFold,
     calibrate_out_of_fold,
@@ -37,34 +45,55 @@ from codebase.experiments.pipeline import blend, score_pipeline
 from codebase.experiments.sweep import Sweep
 from codebase.experiments.test_similarity import TEST_SIMILARITY_WEIGHTS, weighted_pooled_score
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
-from codebase.models.annotation.logreg import LogRegAnnotator, LogRegConfig
+from codebase.models.annotation.cytotoxic import NK_T, CytotoxicSpecialist, gate_weights
+from codebase.models.annotation.logreg import LogRegAnnotator
 from codebase.models.annotation.specialist import (
-    LYMPHOID_CONFUSION,
     GroupSpecialist,
-    SpecialistConfig,
     refine_with_specialist,
+    specialist_cache_config,
 )
 from codebase.paths import SWEEP_OUTPUT_DIR
 
 LATENT_DIR = SWEEP_OUTPUT_DIR / "2026_11_23_kl_warmup" / "latents"
-LOGREG = LogRegConfig(n_hvg=2000, C=1.0, standardise=True, seed=0)
-SPECIALIST = SpecialistConfig(
-    group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False, C=0.01
-)
-BETA = 0.25
+CONFIG = SubmissionConfig()
 SCANVI_WEIGHTS = [0.6, 0.8]
 HEAD_WEIGHTS = [0.0, 0.1, 0.2, 0.3]
 HEADS = {
-    "lr_C0.1": lambda: make_pipeline(
-        StandardScaler(), LogisticRegression(C=0.1, max_iter=2000, random_state=0)
-    ),
+    "knn15": lambda: KNeighborsClassifier(n_neighbors=15, weights="distance"),
+    "knn30": lambda: KNeighborsClassifier(n_neighbors=30, weights="distance"),
     "lr_C1": lambda: make_pipeline(
         StandardScaler(), LogisticRegression(C=1.0, max_iter=2000, random_state=0)
     ),
-    "knn15": lambda: KNeighborsClassifier(n_neighbors=15, weights="distance"),
-    "knn30": lambda: KNeighborsClassifier(n_neighbors=30, weights="distance"),
 }
-SPACES = ["scvi", "scanvi"]
+SPACES = ["scanvi", "scvi"]
+
+
+class Downstream:
+    """The steps of run_submission.py after the blend, on out-of-fold predictions."""
+
+    def __init__(self, sc, folds):
+        self.sc, self.folds, self.labels = sc, folds, sc.labels()
+        specialist = partial(
+            GroupSpecialist, CONFIG.specialist, stress_feature=CONFIG.stress_feature
+        )
+        cache = specialist_cache_config(CONFIG.specialist, stress_feature=CONFIG.stress_feature)
+        self.specialist = out_of_fold_predictions(
+            "specialist", specialist, cache, sc, folds, CONFIG.specialist.seed
+        ).probs
+        cytotoxic = partial(CytotoxicSpecialist, CONFIG.cytotoxic)
+        self.cytotoxic = out_of_fold_predictions(
+            "cytotoxic", cytotoxic, asdict(CONFIG.cytotoxic), sc, folds, CONFIG.cytotoxic.seed
+        ).probs
+        self.gate = gate_weights(sc, CONFIG.cytotoxic.gate)
+
+    def __call__(self, base: np.ndarray) -> np.ndarray:
+        refined = refine_with_specialist(
+            base, self.specialist, CONFIG.specialist.group, CONFIG.beta
+        )
+        refined = refine_with_specialist(
+            refined, self.cytotoxic, NK_T, CONFIG.cytotoxic_beta, self.gate
+        )
+        return apply_temperature(refined, fit_temperature(refined, self.labels))
 
 
 def head_out_of_fold(sc, folds, latent_dir: Path, space: str, head) -> tuple[OutOfFold, OutOfFold]:
@@ -95,19 +124,39 @@ def head_out_of_fold(sc, folds, latent_dir: Path, space: str, head) -> tuple[Out
     )
 
 
+def score(sweep, label, config, cells, sc, bulk, folds, extra=None) -> None:
+    metrics, fold_scores, _ = score_pipeline(sc, bulk, folds, cells, CONFIG.bulk)
+    metrics.update(weighted_pooled_score(fold_scores, TEST_SIMILARITY_WEIGHTS))
+    metrics.update(extra or {})
+    sweep.record(label, config, metrics, fold_scores)
+    sweep.log.info(
+        f"{label}: S_pooled {metrics['S_pooled']:.5f} S_weighted {metrics['S_weighted']:.5f}"
+    )
+
+
 def main() -> None:
     variant, seeds = sys.argv[1], [int(s) for s in sys.argv[2:]]
     sweep = Sweep(Path(__file__).stem)
     sc, bulk = load_single_cell("train"), load_bulk("train")
     folds = leave_one_patient_out(sc)
     labels = sc.labels()
+    downstream = Downstream(sc, folds)
+
+    if not sweep.is_done("reference_15_seeds"):
+        base, _ = blend_out_of_fold(CONFIG.blend, sc, folds, sweep.log.info)
+        score(
+            sweep, "reference_15_seeds", {"variant": "reference"}, downstream(base), sc, bulk, folds
+        )
+
     logreg = out_of_fold_predictions(
-        "logreg", partial(LogRegAnnotator, LOGREG), asdict(LOGREG), sc, folds, LOGREG.seed
+        "logreg",
+        partial(LogRegAnnotator, CONFIG.blend.logreg),
+        asdict(CONFIG.blend.logreg),
+        sc,
+        folds,
+        CONFIG.blend.logreg.seed,
     )
     logreg_cells, _ = calibrate_out_of_fold(logreg, sc, "none")
-    specialist = out_of_fold_predictions(
-        "specialist", partial(GroupSpecialist, SPECIALIST), asdict(SPECIALIST), sc, folds, 0
-    ).probs
 
     for seed in seeds:
         latent_dir = LATENT_DIR / variant / f"seed{seed}"
@@ -119,9 +168,12 @@ def main() -> None:
                 head_accuracy = float((head_oof.probs.argmax(axis=1) == labels).mean())
                 for weight in SCANVI_WEIGHTS:
                     for head_weight in HEAD_WEIGHTS:
-                        if head_weight == 0 and (space, head_name) != (SPACES[0], "lr_C1"):
+                        if head_weight == 0 and (space, head_name) != (SPACES[0], "knn30"):
                             continue
-                        label = f"{variant}_seed{seed}_{space}_{head_name}_w{weight}_h{head_weight}"
+                        head_label = head_name if head_weight > 0 else "none"
+                        label = (
+                            f"{variant}_seed{seed}_{space}_{head_label}_w{weight}_h{head_weight}"
+                        )
                         if sweep.is_done(label):
                             continue
                         rest = 1 - head_weight
@@ -130,25 +182,16 @@ def main() -> None:
                             [weight * rest, (1 - weight) * rest, head_weight],
                         )
                         base = apply_temperature(pooled, fit_temperature(pooled, labels))
-                        refined = refine_with_specialist(base, specialist, SPECIALIST.group, BETA)
-                        cells = apply_temperature(refined, fit_temperature(refined, labels))
-                        metrics, fold_scores, _ = score_pipeline(sc, bulk, folds, cells)
-                        metrics.update(weighted_pooled_score(fold_scores, TEST_SIMILARITY_WEIGHTS))
-                        metrics["head_raw_accuracy"] = head_accuracy
                         config = {
                             "variant": variant,
                             "seed": seed,
                             "space": space,
-                            "head": head_name if head_weight > 0 else "none",
+                            "head": head_label,
                             "scanvi_weight": weight,
                             "head_weight": head_weight,
-                            "beta": BETA,
                         }
-                        sweep.record(label, config, metrics, fold_scores)
-                        sweep.log.info(
-                            f"{label}: S_pooled {metrics['S_pooled']:.5f} "
-                            f"S_weighted {metrics['S_weighted']:.5f} head acc {head_accuracy:.4f}"
-                        )
+                        extra = {"head_raw_accuracy": head_accuracy}
+                        score(sweep, label, config, downstream(base), sc, bulk, folds, extra)
     sweep.summary(rank_by="S_pooled")
 
 

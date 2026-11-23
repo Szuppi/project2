@@ -26,7 +26,9 @@ check that the training reproduces exactly.
 For every trained fold the scVI and scANVI latent representations of all
 cells (training cells first) are kept, for classifier heads on the latent.
 
-Run with the variants to train as arguments (all if none are given).
+Run with the variants to train as arguments (all if none are given). With
+`retrain_default` the default model's screened seeds are trained once more,
+only to store their latents; their predictions must equal the cached ones.
 """
 
 import json
@@ -222,11 +224,35 @@ def paired_comparison(sweep) -> pd.DataFrame:
     return table
 
 
+def retrain_default(sweep, sc, folds) -> None:
+    """Retrain the cached default seeds with latent storage and check they reproduce the cache."""
+    for seed in SCREEN_SEEDS:
+        config = replace(BASE, seed=seed)
+        latent_dir = sweep.output_dir / "latents" / "default" / f"seed{seed}"
+        cached = out_of_fold_predictions(
+            "scanvi", lambda: None, asdict(config), sc, folds, seed
+        ).probs
+        for fold in folds:
+            if (latent_dir / f"{fold.name}.npz").exists():
+                continue
+            val = fold.val_cells(sc)
+            set_global_seed(seed)
+            model = LatentKeepingAnnotator(config, latent_dir)
+            probs = model.fit_predict(sc.subset(~val), sc.subset(val))
+            diff = float(np.abs(probs - cached[val]).max())
+            sweep.log.info(f"default seed {seed} fold {fold.name}: max abs diff to cache {diff}")
+            if diff != 0:
+                raise RuntimeError(f"default seed {seed} fold {fold.name} does not reproduce")
+
+
 def main() -> None:
     sweep = Sweep(Path(__file__).stem)
-    variants = sys.argv[1:] or list(VARIANTS)
     sc, bulk = load_single_cell("train"), load_bulk("train")
     folds = leave_one_patient_out(sc)
+    if sys.argv[1:] == ["retrain_default"]:
+        retrain_default(sweep, sc, folds)
+        return
+    variants = sys.argv[1:] or list(VARIANTS)
 
     logreg = out_of_fold_predictions(
         "logreg", partial(LogRegAnnotator, LOGREG), asdict(LOGREG), sc, folds, LOGREG.seed
