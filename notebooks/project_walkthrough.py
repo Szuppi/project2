@@ -219,7 +219,7 @@ def axis_table(frame, axes, score="S_pooled", caption="", missing=None):
     """Best score reachable with every value of every axis (all other axes free)."""
     blocks = []
     for axis in axes:
-        best = frame.groupby(axis, dropna=False)[score].min().reset_index()
+        best = frame.groupby(axis, dropna=False, observed=True)[score].min().reset_index()
         best[axis] = readable(best[[axis]], missing)[axis].astype(str)
         blocks.append(best.rename(columns={axis: "value"}).assign(setting=NAMES.get(axis, axis)))
     shown = pd.concat(blocks).set_index(["setting", "value"])[[score]]
@@ -1168,7 +1168,123 @@ plt.show()
 # suggests that this worst case did not happen.
 
 # %% [markdown]
-# ## 12. Summary: the best model of every stage
+# ## 12. After the submission: how many genes the specialist needs (sweep `2026_11_23_specialist_genes`)
+#
+# Recall the *specialist* of section 7: a logistic regression trained only on the training
+# cells of the group G = {T cells, NK cells, Myofibroblasts}, whose probabilities $q$ replace a
+# share β of the split of each cell's group probability (β = 0.25 in the submission). It used
+# the top 50 genes of each type of G, ranked within G, and the default penalty C = 0.1 (C is the
+# inverse strength of the L2 penalty, section 2). In the deconvolution (section 3), all genes
+# beat a few marker genes, so we asked whether the specialist also gains from more genes.
+#
+# **Grid (168 configurations), on the submitted 15-seed blend (w = 0.8):**
+#
+# - **genes:** the top 50, 100, 200, 500 or 1000 genes per type of G; the 2000 HVGs of the
+#   base logistic regression (section 2); or all 7,725 genes;
+# - **C** ∈ {0.001, 0.003, 0.01, 0.03, 0.1, 0.3}: with thousands of genes and only about 340
+#   Myofibroblasts per fold, the model can fit noise, so a stronger penalty (smaller C) may be
+#   needed;
+# - **β** ∈ {0.1, 0.25, 0.4, 0.55}.
+#
+# The submitted configuration (50 genes, C = 0.1, β = 0.25) is part of the grid and reproduces
+# its CV score of 0.0485.
+
+# %%
+genes = sweep("2026_11_23_specialist_genes")
+GENE_SETS = ["50", "100", "200", "500", "1000", "hvg", "all"]
+genes["genes"] = pd.Categorical(genes["genes"].astype(str), categories=GENE_SETS, ordered=True)
+SUBMITTED_SPECIALIST = "g50_C0.1_beta0.25"
+REGULARISED = "g50_C0.01_beta0.25"
+VALUES["genes"] = {"hvg": "2000 HVGs", "all": "all genes"}
+NAMES["genes"] = "genes"
+display(
+    table(
+        genes,
+        ["genes", "C", "beta", *SCORES],
+        REGULARISED,
+        caption="Top 10 of 168 specialist configurations (15 seeds, w 0.8)",
+    )
+)
+display(
+    axis_table(
+        genes,
+        ["genes", "C", "beta"],
+        caption="Best CV score reachable with each value of a setting",
+    )
+)
+
+# %%
+fig, axs = plt.subplots(1, 2, figsize=(9, 3), sharey=True)
+best_per_genes = genes.groupby("genes", observed=True)["S_pooled"].min()
+axs[0].plot(range(len(GENE_SETS)), best_per_genes, marker="o", color=BLUE)
+axs[0].set_xticks(range(len(GENE_SETS)), ["50", "100", "200", "500", "1000", "2000\nHVGs", "all"])
+axs[0].set_xlabel("genes per type of G")
+axs[0].set_ylabel("best CV score (over C and β)")
+axs[0].set_title("More genes make the specialist worse")
+submitted_score = genes.loc[genes["label"] == SUBMITTED_SPECIALIST, "S_pooled"].iloc[0]
+for ax in axs:
+    ax.axhline(submitted_score, color=GREY, linestyle="--", linewidth=1)
+axs[0].text(3, submitted_score - 0.0002, "submitted", fontsize=7, color="#52514e")
+
+fifty = genes[genes["genes"].astype(str) == "50"]
+for beta, colour in zip([0.1, 0.25, 0.4, 0.55], [GREY, BLUE, ORANGE, YELLOW]):
+    curve = fifty[fifty["beta"] == beta].sort_values("C")
+    axs[1].plot(curve["C"], curve["S_pooled"], marker="o", ms=4, color=colour, label=f"β {beta:g}")
+axs[1].set_xscale("log")
+axs[1].set_xlabel("C (smaller = stronger penalty)")
+axs[1].set_title("50 genes per type: a stronger penalty helps a little")
+axs[1].legend(frameon=False, fontsize=7)
+plt.tight_layout()
+plt.show()
+
+per_fold = folds("2026_11_23_specialist_genes")
+per_fold = per_fold[
+    per_fold["label"].isin([SUBMITTED_SPECIALIST, REGULARISED, genes["label"].iloc[0]])
+]
+per_fold["configuration"] = per_fold["label"].map(
+    {
+        SUBMITTED_SPECIALIST: "submitted (C 0.1, β 0.25)",
+        REGULARISED: "chosen (C 0.01, β 0.25)",
+        genes["label"].iloc[0]: "best (C 0.003, β 0.4)",
+    }
+)
+display(
+    per_fold.pivot_table(index="fold", columns="configuration", values="S")
+    .style.format(precision=4)
+    .set_caption("S per fold, 50 genes per type")
+)
+genes_names = {
+    label: f"{VALUES['genes'].get(g, f'{g} genes per type')}, C {c:g}, β {b:g}"
+    for label, g, c, b in genes[["label", "genes", "C", "beta"]].values
+}
+display(
+    acceptance_table(
+        json.loads((DATA / "acceptance_specialist_genes.json").read_text()), genes_names
+    )
+    .head(6)
+    .style.format(precision=4)
+    .set_caption("Acceptance tests (section 8) against the submitted specialist")
+)
+
+# %% [markdown]
+# **Result: more genes do not help.** From 200 genes per type upwards every configuration is
+# worse than the submission, and with 1000 genes, the 2000 HVGs or all genes, all 5 folds get
+# worse. Unlike the deconvolution, which fits each bulk with its own sample's cells, the
+# specialist must generalise to a new patient from only about 340 Myofibroblasts per fold, and
+# thousands of genes let it fit patient-specific noise instead.
+#
+# **A stronger penalty on the same 50 genes helps a little.** The best configuration
+# (C = 0.003, β = 0.4) improves the CV score by 0.0007, but it is the best of 168, so the gain
+# is probably optimistic, and it makes P4 worse by 0.0024. We chose **C = 0.01, β = 0.25**
+# instead: 0.0485 → **0.0480**, passing all three acceptance tests (4 of 5 folds not worse,
+# and an improvement without P2), with β unchanged.
+#
+# **Not submitted.** Most of the gain comes from the P2 fold, and a change of 0.0005 is
+# probably smaller than the noise of the public leaderboard, so the submission was not
+# repeated for it.
+
+# %% [markdown]
+# ## 13. Summary: the best model of every stage
 #
 # Every row is the best (or the chosen) configuration of one experiment, scored by the
 # competition score on the cross-validation predictions (**CV score**, section 1), sorted
@@ -1180,7 +1296,8 @@ plt.show()
 # (section 9b). Its gain of 0.0001 came with only 2 of 5 folds not getting worse, so it failed
 # the acceptance tests of section 8. The submitted 15-seed pipeline scores 0.001 worse than
 # the 5-seed pipeline with the specialist for the reason given in section 10: the five seeds
-# were a lucky draw.
+# were a lucky draw. The last stage, the more strongly penalised specialist of section 12, was
+# found after the submission; it passed the acceptance tests but was not submitted.
 
 # %%
 stages = [
@@ -1220,6 +1337,12 @@ stages = [
         "rejected",
     ),
     ("2026_11_21_scanvi_15_seeds", SUBMITTED, "15 scANVI seeds (submitted)", "submitted"),
+    (
+        "2026_11_23_specialist_genes",
+        REGULARISED,
+        "15 seeds, specialist with C 0.01",
+        "accepted, not submitted",
+    ),
 ]
 rows = []
 for name, label, description, status in stages:
@@ -1265,7 +1388,7 @@ ax.set_title("From 0.137 to 0.0485 in CV; 0.0527 on Kaggle (submitted pipeline i
 plt.show()
 
 # %% [markdown]
-# ## 13. Batch effects
+# ## 14. Batch effects
 #
 # A *batch effect* is a systematic difference in measured expression that comes from how a
 # sample was processed (sequencing run, chemistry, dissociation, handling) or from the donor,
