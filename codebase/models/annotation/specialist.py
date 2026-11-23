@@ -11,7 +11,15 @@ where q is the specialist's distribution over G. Classes outside G are left
 unchanged. The specialist sees genes chosen for G (Wilcoxon one-vs-rest within
 G on the training cells), or a gene set without per-type ranking (the highly
 variable genes of the base logistic regression, or every gene), and,
-optionally, curated module scores.
+optionally, curated module scores. Genes can be excluded from the inputs (e.g.
+the dissociation-stress genes); module scores are not affected by the exclusion.
+
+With per-cell `weights` in [0, 1], `refine_with_specialist` mixes with
+beta * weight instead of beta, so the specialist acts only on the cells of a
+gate (weight 1) and leaves the others unchanged (weight 0). `pool="log"`
+mixes the two conditionals geometrically instead,
+base_cond^(1 - beta) * q^beta renormalised within G, which adds the two
+models' log-odds rather than their probabilities.
 """
 
 from dataclasses import dataclass
@@ -44,8 +52,9 @@ class SpecialistConfig:
 
 
 class GroupSpecialist:
-    def __init__(self, config: SpecialistConfig):
+    def __init__(self, config: SpecialistConfig, excluded_genes: tuple[str, ...] = ()):
         self.config = config
+        self.excluded_genes = tuple(excluded_genes)
 
     def _features(self, data: SingleCellData) -> np.ndarray:
         normalised = log_cp10k(data.adata.X)
@@ -56,12 +65,15 @@ class GroupSpecialist:
 
     def _select_genes(self, train: SingleCellData, group_train: SingleCellData) -> np.ndarray:
         n_genes = self.config.n_genes_per_type
+        allowed = ~np.isin(train.adata.var_names, self.excluded_genes)
         if n_genes == "all":
-            return np.arange(train.adata.n_vars)
+            return np.flatnonzero(allowed)
         if n_genes == "hvg":
-            return select_hvgs(train.adata, N_HVG)
+            hvgs = select_hvgs(train.adata, N_HVG)
+            return hvgs[allowed[hvgs]]
         stats = marker_statistics(group_train, self.config.group)
-        chosen = [np.argsort(-row)[:n_genes] for row in stats["scores"]]
+        scores = np.where(allowed, stats["scores"], -np.inf)
+        chosen = [np.argsort(-row)[:n_genes] for row in scores]
         return np.unique(np.concatenate(chosen))
 
     def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
@@ -78,6 +90,8 @@ class GroupSpecialist:
             blocks.append(module_scores(normalised, group_train.adata.var_names))
         train_features = np.hstack(blocks)
         fingerprint = cells_fingerprint(group_train.adata.obs_names) + str(self.config)
+        if self.excluded_genes:
+            fingerprint += "excluded" + cells_fingerprint(self.excluded_genes)
         self.scaler_ = GeneScaler().fit(train_features, fingerprint)
 
         self.model_ = LogisticRegression(
@@ -91,11 +105,27 @@ class GroupSpecialist:
 
 
 def refine_with_specialist(
-    base: np.ndarray, specialist: np.ndarray, group: tuple[str, ...], beta: float
+    base: np.ndarray,
+    specialist: np.ndarray,
+    group: tuple[str, ...],
+    beta: float,
+    weights: np.ndarray | None = None,
+    pool: str = "linear",
 ) -> np.ndarray:
     index = [CELL_TYPES.index(name) for name in group]
     mass = base[:, index].sum(axis=1, keepdims=True)
     conditional = base[:, index] / np.clip(mass, 1e-12, None)
+    mix = beta if weights is None else beta * np.asarray(weights)[:, None]
+    if pool == "linear":
+        within = (1 - mix) * conditional + mix * specialist[:, index]
+    elif pool == "log":
+        log_within = (1 - mix) * np.log(np.clip(conditional, 1e-12, None)) + mix * np.log(
+            np.clip(specialist[:, index], 1e-12, None)
+        )
+        within = np.exp(log_within - log_within.max(axis=1, keepdims=True))
+        within /= within.sum(axis=1, keepdims=True)
+    else:
+        raise ValueError(f"unknown pool {pool!r}")
     refined = base.copy()
-    refined[:, index] = mass * ((1 - beta) * conditional + beta * specialist[:, index])
+    refined[:, index] = mass * within
     return refined
