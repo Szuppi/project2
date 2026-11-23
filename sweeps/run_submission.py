@@ -1,10 +1,13 @@
-"""Reproduce the selected Kaggle submission from the competition data.
+"""Predict the test set with the current best pipeline.
+
+The Kaggle submission (public score 0.05274) used the same pipeline with the
+specialist at C 0.1; `submission_package/` on the main branch reproduces it.
 
 Pipeline (all choices come from the sweeps in this folder, see the README):
 
 1. Cell annotation: 15 scANVI seeds averaged and blended 0.8 / 0.2 with a
    logistic regression on 2000 HVGs; a specialist for T cells, NK cells and
-   Myofibroblasts refines the blend (beta 0.25). Every temperature is fit on
+   Myofibroblasts (C 0.01) refines the blend (beta 0.25). Every temperature is fit on
    leave-one-patient-out predictions of the training cells.
 2. scANVI on the test set is fit once per test patient (s5; s6; s9 + s10), so
    that each fit has exactly one unlabelled patient, as in cross-validation.
@@ -48,7 +51,7 @@ class SubmissionConfig:
     )
     specialist: SpecialistConfig = field(
         default_factory=lambda: SpecialistConfig(
-            group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False
+            group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False, C=0.01
         )
     )
     beta: float = 0.25
