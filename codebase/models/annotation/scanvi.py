@@ -60,7 +60,8 @@ class ScanviAnnotator:
         merged = ad.concat([target.adata, extra.adata], join="inner")
         return SingleCellData(merged)
 
-    def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
+    def fit_models(self, train: SingleCellData, target: SingleCellData):
+        """Fitted scVI and scANVI models and their AnnData (training cells, then target cells)."""
         import scvi
 
         scvi.settings.seed = self.config.seed
@@ -116,6 +117,10 @@ class ScanviAnnotator:
             enable_progress_bar=False,
             **loader_kwargs,
         )
+        return vae, scanvi, adata
+
+    def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
+        _, scanvi, adata = self.fit_models(train, target)
         # the target cells come first in the unlabelled block
         target_index = np.arange(train.adata.n_obs, train.adata.n_obs + target.adata.n_obs)
         probs = scanvi.predict(adata, indices=target_index, soft=True)
