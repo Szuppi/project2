@@ -25,6 +25,8 @@ KEY_OMITTED_DEFAULTS = {
     "use_layer_norm": "none",
     "encode_covariates": False,
     "dropout_rate": 0.1,
+    "mapping": "joint",
+    "query_epochs": 100,
 }
 
 

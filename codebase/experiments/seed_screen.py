@@ -56,15 +56,19 @@ class LatentKeepingAnnotator(ScanviAnnotator):
 
         (patient,) = np.unique(target.patients)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        latents = {"scanvi": scanvi.get_latent_representation(adata).astype(np.float32)}
+        if vae is not None:
+            latents["scvi"] = vae.get_latent_representation(adata).astype(np.float32)
         np.savez_compressed(
             self.output_dir / f"{patient}.npz",
-            scvi=vae.get_latent_representation(adata).astype(np.float32),
-            scanvi=scanvi.get_latent_representation(adata).astype(np.float32),
+            **latents,
             obs_names=np.asarray(adata.obs_names, dtype=str),
             n_train=train.adata.n_obs,
             probs=probs,
         )
         for name, model in [("scvi", vae), ("scanvi", scanvi)]:
+            if model is None:
+                continue
             history = pd.concat(model.history.values(), axis=1)
             history.to_csv(self.output_dir / f"{patient}_{name}_history.csv")
         (self.output_dir / f"{patient}_seconds.txt").write_text(f"{seconds:.1f}\n")

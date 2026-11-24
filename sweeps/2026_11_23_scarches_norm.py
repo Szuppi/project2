@@ -9,12 +9,16 @@ uses dropout 0.2. Variants, each on top of the default model:
     layer_norm      layer norm instead of batch norm
     layer_norm_cov  layer norm + encode_covariates
     arches          layer norm + encode_covariates + dropout 0.2
+    query100        the arches model trained on the training cells only, then mapped
+                    to the held-out patient (scArches query mapping, 100 epochs
+                    without weight decay)
+    query200        the same with 200 query epochs
 
 Each of the seeds 0, 1, 2 is scored as a one-seed pipeline with the downstream
 steps of run_submission.py (blend weight w 0.6 and 0.8) and compared with the
 same seed of the default. A variant is escalated to 15 seeds only if the mean
-paired gain in S_pooled is at least 0.001 and at least two of three seeds
-improve.
+paired gain in S_pooled is at least 0.001, at least two of three seeds
+improve and the gain does not come from the P7 fold alone.
 
 Pool check: with batch norm, adding the Kaggle test cells to the unlabelled
 pool of the cross-validation fits cost 0.024 S_pooled (2026_11_21_scanvi_test_pool).
@@ -48,11 +52,14 @@ from codebase.models.annotation.scanvi import ScanviConfig
 CONFIG = SubmissionConfig()
 BASE = ScanviConfig(n_hvg=2000, n_latent=30)
 LAYER_NORM = {"use_batch_norm": "none", "use_layer_norm": "both"}
+ARCHES = replace(BASE, **LAYER_NORM, encode_covariates=True, dropout_rate=0.2)
 VARIANTS = {
     "default": BASE,
     "layer_norm": replace(BASE, **LAYER_NORM),
     "layer_norm_cov": replace(BASE, **LAYER_NORM, encode_covariates=True),
-    "arches": replace(BASE, **LAYER_NORM, encode_covariates=True, dropout_rate=0.2),
+    "arches": ARCHES,
+    "query100": replace(ARCHES, mapping="query", query_epochs=100),
+    "query200": replace(ARCHES, mapping="query", query_epochs=200),
 }
 POOL_CHECK = ["default", "arches"]
 SEEDS = [0, 1, 2]

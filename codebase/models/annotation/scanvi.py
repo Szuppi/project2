@@ -24,6 +24,13 @@ set the scVI architecture, which scANVI inherits. The defaults are those of
 scvi-tools; scArches uses layer norm only, covariates in the encoder and
 dropout 0.2, so that a cell's encoding does not depend on the other cells of
 its mini-batch.
+
+With `mapping="query"` the model follows the scArches query mapping instead:
+scVI and scANVI are trained on the training cells alone, and the reference
+scANVI is then extended to the target cells with `SCANVI.load_query_data`
+and fine-tuned on them for `query_epochs` epochs without weight decay. The
+target cells then cannot shape the reference latent space, so the result no
+longer depends on the composition of the unlabelled pool.
 """
 
 from dataclasses import dataclass
@@ -37,6 +44,7 @@ from codebase.features.io import CELL_TYPES, SingleCellData, load_single_cell
 
 UNLABELLED = "Unknown"
 UNLABELLED_POOLS = ("target", "target_and_test")
+MAPPINGS = ("joint", "query")
 
 
 @dataclass
@@ -56,6 +64,8 @@ class ScanviConfig:
     use_layer_norm: str = "none"
     encode_covariates: bool = False
     dropout_rate: float = 0.1
+    mapping: str = "joint"
+    query_epochs: int = 100
 
 
 class ScanviAnnotator:
@@ -64,6 +74,8 @@ class ScanviAnnotator:
     def __init__(self, config: ScanviConfig):
         if config.unlabelled_pool not in UNLABELLED_POOLS:
             raise ValueError(f"unknown unlabelled pool {config.unlabelled_pool!r}")
+        if config.mapping not in MAPPINGS:
+            raise ValueError(f"unknown mapping {config.mapping!r}")
         self.config = config
 
     def _unlabelled_cells(self, train: SingleCellData, target: SingleCellData) -> SingleCellData:
@@ -77,15 +89,76 @@ class ScanviAnnotator:
         merged = ad.concat([target.adata, extra.adata], join="inner")
         return SingleCellData(merged)
 
+    def _loader_kwargs(self, n_cells: int) -> dict:
+        # BatchNorm cannot train on a last mini-batch of a single cell; the batches are
+        # shuffled every epoch, so dropping it leaves out a different cell each time
+        if n_cells % self.config.batch_size == 1:
+            return {"datasplitter_kwargs": {"drop_last": True}}
+        return {}
+
+    def _train_kwargs(self, n_cells: int, kl_warmup: int | None) -> dict:
+        return {
+            "train_size": 1.0,
+            "batch_size": self.config.batch_size,
+            "accelerator": "gpu",
+            "devices": 1,
+            "enable_progress_bar": False,
+            "plan_kwargs": {"n_epochs_kl_warmup": kl_warmup},
+            **self._loader_kwargs(n_cells),
+        }
+
+    def _scvi_model(self, adata):
+        import scvi
+
+        scvi.model.SCVI.setup_anndata(adata, batch_key="sample", labels_key="label")
+        return scvi.model.SCVI(
+            adata,
+            n_latent=self.config.n_latent,
+            n_layers=self.config.n_layers,
+            gene_likelihood=self.config.gene_likelihood,
+            use_batch_norm=self.config.use_batch_norm,
+            use_layer_norm=self.config.use_layer_norm,
+            encode_covariates=self.config.encode_covariates,
+            dropout_rate=self.config.dropout_rate,
+        )
+
+    def _fit_query_mapping(self, adata, n_train: int):
+        """scVI and scANVI on the training cells, then the scANVI model mapped to the rest."""
+        import scvi
+
+        reference, query = adata[:n_train].copy(), adata[n_train:].copy()
+        vae = self._scvi_model(reference)
+        vae.train(
+            max_epochs=self.config.scvi_epochs,
+            **self._train_kwargs(n_train, self.config.scvi_kl_warmup),
+        )
+        scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
+        scanvi.train(
+            max_epochs=self.config.scanvi_epochs,
+            **self._train_kwargs(n_train, self.config.scanvi_kl_warmup),
+        )
+        mapped = scvi.model.SCANVI.load_query_data(query, scanvi)
+        query_kwargs = self._train_kwargs(query.n_obs, self.config.scanvi_kl_warmup)
+        query_kwargs["plan_kwargs"]["weight_decay"] = 0.0
+        mapped.train(max_epochs=self.config.query_epochs, **query_kwargs)
+        return mapped
+
     def fit_models(self, train: SingleCellData, target: SingleCellData):
-        """Fitted scVI and scANVI models and their AnnData (training cells, then target cells)."""
+        """Fitted scVI and scANVI models and their AnnData (training cells, then target cells).
+
+        With the query mapping no scVI model covers the target cells, and None is
+        returned in its place.
+        """
         import scvi
 
         scvi.settings.seed = self.config.seed
         scvi.settings.dl_num_workers = 0
 
         genes = select_hvgs(train.adata, self.config.n_hvg)
-        unlabelled = self._unlabelled_cells(train, target)
+        if self.config.mapping == "query":
+            unlabelled = target
+        else:
+            unlabelled = self._unlabelled_cells(train, target)
         labels = np.concatenate(
             [
                 train.adata.obs["cell_type"].astype(str).to_numpy(),
@@ -101,44 +174,18 @@ class ScanviAnnotator:
         )
         counts = ad.concat([train.adata[:, genes], unlabelled.adata[:, genes]]).X
         adata = ad.AnnData(counts, obs=obs)
+        if self.config.mapping == "query":
+            return None, self._fit_query_mapping(adata, train.adata.n_obs), adata
 
-        # BatchNorm cannot train on a last mini-batch of a single cell; the batches are
-        # shuffled every epoch, so dropping it leaves out a different cell each time
-        loader_kwargs = {}
-        if adata.n_obs % self.config.batch_size == 1:
-            loader_kwargs = {"datasplitter_kwargs": {"drop_last": True}}
-
-        scvi.model.SCVI.setup_anndata(adata, batch_key="sample", labels_key="label")
-        vae = scvi.model.SCVI(
-            adata,
-            n_latent=self.config.n_latent,
-            n_layers=self.config.n_layers,
-            gene_likelihood=self.config.gene_likelihood,
-            use_batch_norm=self.config.use_batch_norm,
-            use_layer_norm=self.config.use_layer_norm,
-            encode_covariates=self.config.encode_covariates,
-            dropout_rate=self.config.dropout_rate,
-        )
+        vae = self._scvi_model(adata)
         vae.train(
             max_epochs=self.config.scvi_epochs,
-            train_size=1.0,
-            batch_size=self.config.batch_size,
-            accelerator="gpu",
-            devices=1,
-            enable_progress_bar=False,
-            plan_kwargs={"n_epochs_kl_warmup": self.config.scvi_kl_warmup},
-            **loader_kwargs,
+            **self._train_kwargs(adata.n_obs, self.config.scvi_kl_warmup),
         )
         scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
         scanvi.train(
             max_epochs=self.config.scanvi_epochs,
-            train_size=1.0,
-            batch_size=self.config.batch_size,
-            accelerator="gpu",
-            devices=1,
-            enable_progress_bar=False,
-            plan_kwargs={"n_epochs_kl_warmup": self.config.scanvi_kl_warmup},
-            **loader_kwargs,
+            **self._train_kwargs(adata.n_obs, self.config.scanvi_kl_warmup),
         )
         return vae, scanvi, adata
 

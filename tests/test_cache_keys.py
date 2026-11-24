@@ -32,6 +32,8 @@ def test_changed_options_change_the_key():
         {"use_batch_norm": "none", "use_layer_norm": "both"},
         {"encode_covariates": True},
         {"dropout_rate": 0.2},
+        {"mapping": "query"},
+        {"mapping": "query", "query_epochs": 200},
     ]:
         config = asdict(replace(ScanviConfig(), **changed))
         assert cache_key("scanvi_test", config, "cells") != cache_key(
