@@ -36,6 +36,16 @@ seeds × (5 cross-validation folds + 3 test patients). Every scANVI prediction i
 (NumPy, PyTorch, scvi-tools, scikit-learn) and deterministic GPU kernels are enforced. Running from an
 empty cache reproduces the submitted file.
 
+The submitted file was produced with 20 BLAS/OpenMP threads (the core count of the machine above).
+The logistic regression fit depends on the thread count: with 8 threads the test probabilities differ
+by up to 0.0017. To reproduce the file on another machine, set the count before running:
+
+```bash
+OMP_NUM_THREADS=20 OPENBLAS_NUM_THREADS=20 MKL_NUM_THREADS=20 python sweeps/run_submission.py
+```
+
+Equality of the last digits also requires the same CPU kernels, GPU, driver and library versions.
+
 ## What the code does
 
 Validation is leave-one-patient-out (5 folds) on the training data, with the competition score
