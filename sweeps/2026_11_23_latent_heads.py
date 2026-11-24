@@ -14,7 +14,9 @@ cytotoxic NK vs T specialist, all temperatures refit.
 The pre-registered comparison is kNN k 30 on the scANVI latent at h 0.3
 against h 0 (the same seed without a head). As a check of the downstream
 steps, the cached 15-seed default blend is scored with them as well; it must
-give the out-of-fold score of run_submission.py.
+give the out-of-fold score of run_submission.py. Every configuration is also
+scored with P7's endothelial cells kept at the head-free blend of the same
+seed (`_p7ref`), which removes the P7 endothelial cross-validation artefact.
 
 Run with the KL variant whose latents to use as the first argument and the
 seeds as the remaining ones.
@@ -41,9 +43,13 @@ from codebase.experiments.cross_validation import (
 )
 from codebase.experiments.folds import leave_one_patient_out
 from codebase.experiments.pipeline import score_pipeline
-from codebase.experiments.seed_screen import Downstream, blended
+from codebase.experiments.seed_screen import (
+    Downstream,
+    blended,
+    screen_scores,
+    with_reference_p7_endothelial,
+)
 from codebase.experiments.sweep import Sweep
-from codebase.experiments.test_similarity import TEST_SIMILARITY_WEIGHTS, weighted_pooled_score
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
 from codebase.models.annotation.logreg import LogRegAnnotator
 from codebase.paths import SWEEP_OUTPUT_DIR
@@ -92,7 +98,7 @@ def head_out_of_fold(sc, folds, latent_dir: Path, space: str, head) -> tuple[Out
 
 def score(sweep, label, config, cells, sc, bulk, folds, extra=None) -> None:
     metrics, fold_scores, _ = score_pipeline(sc, bulk, folds, cells, CONFIG.bulk)
-    metrics.update(weighted_pooled_score(fold_scores, TEST_SIMILARITY_WEIGHTS))
+    metrics.update(screen_scores(fold_scores))
     metrics.update(extra or {})
     sweep.record(label, config, metrics, fold_scores)
     sweep.log.info(
@@ -140,13 +146,17 @@ def main() -> None:
                         label = (
                             f"{variant}_seed{seed}_{space}_{head_label}_w{weight}_h{head_weight}"
                         )
-                        if sweep.is_done(label):
+                        if sweep.is_done(f"{label}_p7ref"):
                             continue
                         rest = 1 - head_weight
                         base = blended(
                             [scanvi_cells, logreg_cells, head_cells],
                             [weight * rest, (1 - weight) * rest, head_weight],
                             labels,
+                        )
+                        cells = downstream(base)
+                        control = downstream(
+                            blended([scanvi_cells, logreg_cells], [weight, 1 - weight], labels)
                         )
                         config = {
                             "variant": variant,
@@ -157,7 +167,13 @@ def main() -> None:
                             "head_weight": head_weight,
                         }
                         extra = {"head_raw_accuracy": head_accuracy}
-                        score(sweep, label, config, downstream(base), sc, bulk, folds, extra)
+                        versions = {
+                            label: cells,
+                            f"{label}_p7ref": with_reference_p7_endothelial(cells, control, sc),
+                        }
+                        for version_label, version in versions.items():
+                            if not sweep.is_done(version_label):
+                                score(sweep, version_label, config, version, sc, bulk, folds, extra)
     sweep.summary(rank_by="S_pooled")
 
 
