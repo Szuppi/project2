@@ -46,7 +46,9 @@ ARCHES = ScanviConfig(
 )
 N_SEEDS = 15
 SCANVI_WEIGHTS = [0.7, 0.8, 0.9]
-BETAS = [0.1, 0.25, 0.4]
+BETAS = [0.1, 0.25, 0.4, 0.55, 0.7]
+# the current best's architecture at the larger betas, for a like-for-like comparison
+DEFAULT_BETAS = [0.4, 0.55, 0.7]
 CURRENT_BEST = "current_best"
 
 
@@ -77,6 +79,22 @@ def main() -> None:
     best_cells = Downstream(best, sc, folds)(best_base)
     if not sweep.is_done(CURRENT_BEST):
         score(sweep, CURRENT_BEST, {"architecture": "default"}, best_cells, sc, bulk, folds, best)
+
+    for beta in DEFAULT_BETAS:
+        label = f"default_w0.8_beta{beta:g}"
+        if not sweep.is_done(label):
+            config = replace(best, beta=beta)
+            cells = Downstream(config, sc, folds)(best_base)
+            score(
+                sweep,
+                label,
+                {"architecture": "default", "beta": beta},
+                cells,
+                sc,
+                bulk,
+                folds,
+                config,
+            )
 
     for weight, beta in itertools.product(SCANVI_WEIGHTS, BETAS):
         config = replace(
