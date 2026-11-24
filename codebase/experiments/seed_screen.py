@@ -135,6 +135,19 @@ def raw_diagnostics(probs: np.ndarray, sc: SingleCellData, fold_of_cell: np.ndar
     }
 
 
+def with_reference_p7_endothelial(
+    cells: np.ndarray, reference: np.ndarray, sc: SingleCellData
+) -> np.ndarray:
+    """`cells` with P7's endothelial cells set to the reference predictions.
+
+    P7 holds 332 of the 369 labelled endothelial cells, so its fold trains on 37
+    of them, a scarcity the test fits do not have. Scoring a change with these
+    cells fixed shows how much of its effect is this cross-validation artefact.
+    """
+    p7_endothelial = (sc.patients == "P7") & (sc.labels() == ENDOTHELIAL)
+    return np.where(p7_endothelial[:, None], reference, cells)
+
+
 def screen_scores(fold_scores: pd.DataFrame) -> dict[str, float]:
     """S_pooled, S_pooled without P7, and the two test-similarity-weighted scores."""
     return {

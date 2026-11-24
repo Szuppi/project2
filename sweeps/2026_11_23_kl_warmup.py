@@ -26,6 +26,13 @@ check that the training reproduces exactly.
 For every trained fold the scVI and scANVI latent representations of all
 cells (training cells first) are kept, for classifier heads on the latent.
 
+The paired comparison is repeated with the downstream steps of the current
+run_submission.py (labels ending in `_entry`), and once more with P7's
+endothelial cells kept at the default's predictions of the same seed
+(`_entry_p7ref`), which removes the P7 endothelial cross-validation artefact.
+The escalation rule also requires that the gain does not come from the P7
+fold alone.
+
 Run with the variants to train as arguments (all if none are given). With
 `retrain_default` the default model's screened seeds are trained once more,
 only to store their latents; their predictions must equal the cached ones.
@@ -33,13 +40,13 @@ only to store their latents; their predictions must equal the cached ones.
 
 import json
 import sys
-import time
 from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from run_submission import SubmissionConfig
 
 from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.cross_validation import (
@@ -49,12 +56,22 @@ from codebase.experiments.cross_validation import (
 )
 from codebase.experiments.folds import leave_one_patient_out
 from codebase.experiments.pipeline import blend, score_pipeline
+from codebase.experiments.seed_screen import (
+    ENDOTHELIAL,
+    Downstream,
+    LatentKeepingAnnotator,
+    blended,
+    paired_gains,
+    raw_diagnostics,
+    screen_scores,
+    with_reference_p7_endothelial,
+)
 from codebase.experiments.seeding import set_global_seed
 from codebase.experiments.sweep import Sweep
 from codebase.experiments.test_similarity import TEST_SIMILARITY_WEIGHTS, weighted_pooled_score
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
 from codebase.models.annotation.logreg import LogRegAnnotator, LogRegConfig
-from codebase.models.annotation.scanvi import ScanviAnnotator, ScanviConfig
+from codebase.models.annotation.scanvi import ScanviConfig
 from codebase.models.annotation.specialist import (
     LYMPHOID_CONFUSION,
     GroupSpecialist,
@@ -78,40 +95,7 @@ BETA = 0.25
 SCREEN_SEEDS = [0, 1, 2]
 DIAGNOSTIC_SEEDS = [6, 9]
 SCANVI_WEIGHTS = [0.6, 0.8]
-ESCALATION_GAIN = 0.001
 DIAGNOSTIC_FOLD = "P7"
-ENDOTHELIAL = CELL_TYPES.index("Endothelial_cells")
-
-
-class LatentKeepingAnnotator(ScanviAnnotator):
-    """scANVI that also stores both latent spaces, the training curves and the fit time."""
-
-    def __init__(self, config: ScanviConfig, output_dir: Path):
-        super().__init__(config)
-        self.output_dir = output_dir
-
-    def fit_predict(self, train, target) -> np.ndarray:
-        start = time.time()
-        vae, scanvi, adata = self.fit_models(train, target)
-        target_index = np.arange(train.adata.n_obs, train.adata.n_obs + target.adata.n_obs)
-        probs = scanvi.predict(adata, indices=target_index, soft=True)[CELL_TYPES].to_numpy()
-        seconds = time.time() - start
-
-        (patient,) = np.unique(target.patients)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            self.output_dir / f"{patient}.npz",
-            scvi=vae.get_latent_representation(adata).astype(np.float32),
-            scanvi=scanvi.get_latent_representation(adata).astype(np.float32),
-            obs_names=np.asarray(adata.obs_names, dtype=str),
-            n_train=train.adata.n_obs,
-            probs=probs,
-        )
-        for name, model in [("scvi", vae), ("scanvi", scanvi)]:
-            history = pd.concat(model.history.values(), axis=1)
-            history.to_csv(self.output_dir / f"{patient}_{name}_history.csv")
-        (self.output_dir / f"{patient}_seconds.txt").write_text(f"{seconds:.1f}\n")
-        return probs
 
 
 def scanvi_oof(sweep, variant: str, seed: int, sc, folds) -> OutOfFold:
@@ -119,18 +103,6 @@ def scanvi_oof(sweep, variant: str, seed: int, sc, folds) -> OutOfFold:
     latent_dir = sweep.output_dir / "latents" / variant / f"seed{seed}"
     model = partial(LatentKeepingAnnotator, config, latent_dir)
     return out_of_fold_predictions("scanvi", model, asdict(config), sc, folds, seed, sweep.log.info)
-
-
-def raw_diagnostics(probs: np.ndarray, sc, fold_of_cell: np.ndarray) -> dict:
-    labels = sc.labels()
-    correct = probs.argmax(axis=1) == labels
-    p7 = fold_of_cell == DIAGNOSTIC_FOLD
-    p7_endothelial = p7 & (labels == ENDOTHELIAL)
-    return {
-        "scanvi_raw_accuracy": float(correct.mean()),
-        "scanvi_raw_accuracy_P7": float(correct[p7].mean()),
-        "scanvi_raw_endothelial_accuracy_P7": float(correct[p7_endothelial].mean()),
-    }
 
 
 def score_seed(sweep, variant, seed, sc, bulk, folds, logreg_cells, specialist) -> None:
@@ -192,36 +164,60 @@ def p7_diagnostic(sweep, variant: str, seed: int, sc, folds) -> dict:
     return result
 
 
-def paired_comparison(sweep) -> pd.DataFrame:
-    summary = sweep.summary(rank_by="S_pooled")
-    screen = summary[summary["seed"].isin(SCREEN_SEEDS)]
-    default = screen[screen["variant"] == "default"].set_index(["seed", "scanvi_weight"])
-    rows = []
-    for (variant, weight), group in screen.groupby(["variant", "scanvi_weight"]):
-        if variant == "default":
-            continue
-        group = group.set_index(["seed", "scanvi_weight"])
-        gain = default.loc[group.index, "S_pooled"] - group["S_pooled"]
-        weighted_gain = default.loc[group.index, "S_weighted"] - group["S_weighted"]
-        rows.append(
-            {
-                "variant": variant,
-                "scanvi_weight": weight,
-                "n_seeds": len(gain),
-                **{f"gain_seed{s}": g for (s, _), g in gain.items()},
-                "mean_gain": float(gain.mean()),
-                "seeds_improved": int((gain > 0).sum()),
-                "mean_weighted_gain": float(weighted_gain.mean()),
-                "escalate": bool(
-                    len(gain) == len(SCREEN_SEEDS)
-                    and gain.mean() >= ESCALATION_GAIN
-                    and (gain > 0).sum() >= 2
-                ),
-            }
-        )
-    table = pd.DataFrame(rows)
-    table.to_csv(sweep.output_dir / "paired_comparison.csv", index=False)
+def paired_comparison(sweep, suffix: str = "") -> pd.DataFrame:
+    pairs = {
+        f"{variant}_w{weight}": [
+            (f"{variant}_seed{seed}_w{weight}{suffix}", f"default_seed{seed}_w{weight}{suffix}")
+            for seed in SCREEN_SEEDS
+        ]
+        for variant in VARIANTS
+        if variant != "default"
+        for weight in SCANVI_WEIGHTS
+        if sweep.is_done(f"{variant}_seed{SCREEN_SEEDS[-1]}_w{weight}{suffix}")
+    }
+    table = paired_gains(sweep.metrics_dir, pairs)
+    table.to_csv(sweep.output_dir / f"paired_comparison{suffix}.csv", index=False)
     return table
+
+
+def rescore_with_entry_downstream(sweep, sc, bulk, folds) -> None:
+    """Score every screened seed again with the downstream steps of the current run_submission.py."""
+    config = SubmissionConfig()
+    downstream = Downstream(config, sc, folds)
+    logreg = config.blend.logreg
+    logreg_oof = out_of_fold_predictions(
+        "logreg", partial(LogRegAnnotator, logreg), asdict(logreg), sc, folds, logreg.seed
+    )
+    logreg_cells, _ = calibrate_out_of_fold(logreg_oof, sc, "none")
+    labels = sc.labels()
+    reference = {}
+    for variant, variant_config in VARIANTS.items():
+        for seed in SCREEN_SEEDS:
+            if not sweep.is_done(f"{variant}_seed{seed}_w{SCANVI_WEIGHTS[-1]}"):
+                continue
+            oof = scanvi_oof(sweep, variant, seed, sc, folds)
+            scanvi_cells, _ = calibrate_out_of_fold(oof, sc, "none")
+            for weight in SCANVI_WEIGHTS:
+                base = blended([scanvi_cells, logreg_cells], [weight, 1 - weight], labels)
+                cells = downstream(base)
+                if variant == "default":
+                    reference[seed, weight] = cells
+                versions = {
+                    "_entry": cells,
+                    "_entry_p7ref": with_reference_p7_endothelial(
+                        cells, reference[seed, weight], sc
+                    ),
+                }
+                for suffix, version in versions.items():
+                    label = f"{variant}_seed{seed}_w{weight}{suffix}"
+                    if sweep.is_done(label):
+                        continue
+                    metrics, fold_scores, _ = score_pipeline(sc, bulk, folds, version, config.bulk)
+                    metrics.update(screen_scores(fold_scores))
+                    metrics.update(raw_diagnostics(oof.probs, sc, oof.fold))
+                    record = {"variant": variant, "seed": seed, "scanvi_weight": weight}
+                    sweep.record(label, {**asdict(variant_config), **record}, metrics, fold_scores)
+                    sweep.log.info(f"{label}: S_pooled {metrics['S_pooled']:.5f}")
 
 
 def retrain_default(sweep, sc, folds) -> None:
@@ -273,6 +269,10 @@ def main() -> None:
 
     table = paired_comparison(sweep)
     sweep.log.info("paired comparison with the default:\n" + table.to_string())
+    rescore_with_entry_downstream(sweep, sc, bulk, folds)
+    for suffix in ["_entry", "_entry_p7ref"]:
+        table = paired_comparison(sweep, suffix)
+        sweep.log.info(f"paired comparison{suffix}:\n" + table.to_string())
 
 
 if __name__ == "__main__":
