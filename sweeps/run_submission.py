@@ -47,6 +47,7 @@ from codebase.models.annotation.cytotoxic import (
     CytotoxicSpecialist,
     gate_weights,
 )
+from codebase.models.annotation.mural import MuralConfig, apply_mural_share, pericyte_gate
 from codebase.models.annotation.specialist import (
     LYMPHOID_CONFUSION,
     GroupSpecialist,
@@ -74,6 +75,9 @@ class SubmissionConfig:
         )
     )
     cytotoxic_beta: float = 0.25
+    # Fixed Myofibroblast share for pericyte-like cells, applied after the final
+    # temperature (off by default; not validatable by cross-validation).
+    mural: MuralConfig | None = None
     bulk: BulkModelConfig = field(default_factory=BulkModelConfig)
 
 
@@ -116,9 +120,11 @@ def predict_test(
         ).probs
     refined_oof = refine(base_oof, specialist_oof, cytotoxic_oof, sc)
     temperatures["specialist"] = fit_temperature(refined_oof, sc.labels())
-    metrics, _, _ = score_pipeline(
-        sc, bulk, folds, apply_temperature(refined_oof, temperatures["specialist"]), config.bulk
-    )
+    cells_oof = apply_temperature(refined_oof, temperatures["specialist"])
+    if config.mural is not None:
+        gate = pericyte_gate(sc, config.mural.rgs5_min)
+        cells_oof = apply_mural_share(cells_oof, gate, config.mural)
+    metrics, _, _ = score_pipeline(sc, bulk, folds, cells_oof, config.bulk)
     log(
         f"out-of-fold S_pooled {metrics['S_pooled']:.5f} (cell {metrics['cell_term_pooled']:.5f}, "
         f"bulk {metrics['bulk_term_pooled']:.5f})"
@@ -132,6 +138,10 @@ def predict_test(
     base_test = blend_test(config.blend, sc, test_sc, temperatures, per_patient=True)
     refined = refine(base_test, specialist_test, cytotoxic_test, test_sc)
     cells = apply_temperature(refined, temperatures["specialist"])
+    if config.mural is not None:
+        gate = pericyte_gate(test_sc, config.mural.rgs5_min)
+        log(f"mural share {config.mural.myofibroblast_share} on {gate.sum()} pericyte-like cells")
+        cells = apply_mural_share(cells, gate, config.mural)
 
     log("bulk deconvolution")
     bulk_pred = deconvolve_test(sc, bulk, test_sc, cells, test_bulk, config.bulk)
