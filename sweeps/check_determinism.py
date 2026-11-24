@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 from run_submission import SubmissionConfig, predict_test, write_outputs
 
+from codebase.experiments.threads import pin_threads
 from codebase.features.io import load_bulk, load_single_cell
 from codebase.paths import LOGS_DIR
 
@@ -81,6 +82,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    pin_threads()
     if len(sys.argv) == 3 and sys.argv[1] == "--single-run":
         single_run(Path(sys.argv[2]))
     else:

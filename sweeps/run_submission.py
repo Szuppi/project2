@@ -39,6 +39,7 @@ from codebase.experiments.folds import leave_one_patient_out
 from codebase.experiments.pipeline import BulkModelConfig, deconvolve_test, score_pipeline
 from codebase.experiments.submission import write_submission
 from codebase.experiments.sweep import Sweep
+from codebase.experiments.threads import pin_threads
 from codebase.features.io import BulkData, SingleCellData, load_bulk, load_single_cell
 from codebase.models.annotation.cytotoxic import (
     NK_T,
@@ -154,6 +155,7 @@ def write_outputs(
 
 
 def main() -> None:
+    pin_threads()
     sweep = Sweep(Path(__file__).stem)
     config = SubmissionConfig()
     sc, bulk = load_single_cell("train"), load_bulk("train")
