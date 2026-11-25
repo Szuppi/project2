@@ -27,6 +27,7 @@ KEY_OMITTED_DEFAULTS = {
     "dropout_rate": 0.1,
     "mapping": "joint",
     "query_epochs": 100,
+    "n_samples_per_label": None,
 }
 
 

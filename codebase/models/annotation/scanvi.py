@@ -19,6 +19,9 @@ The KL term of both models is warmed up linearly over `scvi_kl_warmup` and
 default of 400 is the scvi-tools default; with 200 scVI epochs the warm-up
 stops halfway (KL weight 0.5), and scANVI fine-tuning restarts it from 0.
 
+`n_samples_per_label` caps the labelled cells per type in every scANVI
+epoch (class-balanced sampling); None uses every labelled cell.
+
 `use_batch_norm`, `use_layer_norm`, `encode_covariates` and `dropout_rate`
 set the scVI architecture, which scANVI inherits. The defaults are those of
 scvi-tools; scArches uses layer norm only, covariates in the encoder and
@@ -66,6 +69,8 @@ class ScanviConfig:
     dropout_rate: float = 0.1
     mapping: str = "joint"
     query_epochs: int = 100
+    # labelled cells drawn per cell type in every scANVI epoch (None: all labelled cells)
+    n_samples_per_label: int | None = None
 
 
 def joint_anndata(
@@ -195,10 +200,10 @@ class ScanviAnnotator:
             **self._train_kwargs(adata.n_obs, self.config.scvi_kl_warmup),
         )
         scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
-        scanvi.train(
-            max_epochs=self.config.scanvi_epochs,
-            **self._train_kwargs(adata.n_obs, self.config.scanvi_kl_warmup),
-        )
+        scanvi_kwargs = self._train_kwargs(adata.n_obs, self.config.scanvi_kl_warmup)
+        if self.config.n_samples_per_label is not None:
+            scanvi_kwargs["n_samples_per_label"] = self.config.n_samples_per_label
+        scanvi.train(max_epochs=self.config.scanvi_epochs, **scanvi_kwargs)
         return vae, scanvi
 
     def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
