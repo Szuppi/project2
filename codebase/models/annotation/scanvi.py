@@ -68,6 +68,27 @@ class ScanviConfig:
     query_epochs: int = 100
 
 
+def joint_anndata(
+    train: SingleCellData, unlabelled: SingleCellData, genes: np.ndarray, label_names: list[str]
+) -> ad.AnnData:
+    """Counts of `genes` of the training cells, then the unlabelled cells ("Unknown")."""
+    labels = np.concatenate(
+        [
+            train.adata.obs["cell_type"].astype(str).to_numpy(),
+            [UNLABELLED] * unlabelled.adata.n_obs,
+        ]
+    )
+    obs = pd.DataFrame(
+        {
+            "sample": np.concatenate([train.samples, unlabelled.samples]),
+            "label": pd.Categorical(labels, categories=list(label_names) + [UNLABELLED]),
+        },
+        index=np.concatenate([train.adata.obs_names, unlabelled.adata.obs_names]),
+    )
+    counts = ad.concat([train.adata[:, genes], unlabelled.adata[:, genes]]).X
+    return ad.AnnData(counts, obs=obs)
+
+
 class ScanviAnnotator:
     transductive = True
 
@@ -159,23 +180,14 @@ class ScanviAnnotator:
             unlabelled = target
         else:
             unlabelled = self._unlabelled_cells(train, target)
-        labels = np.concatenate(
-            [
-                train.adata.obs["cell_type"].astype(str).to_numpy(),
-                [UNLABELLED] * unlabelled.adata.n_obs,
-            ]
-        )
-        obs = pd.DataFrame(
-            {
-                "sample": np.concatenate([train.samples, unlabelled.samples]),
-                "label": pd.Categorical(labels, categories=CELL_TYPES + [UNLABELLED]),
-            },
-            index=np.concatenate([train.adata.obs_names, unlabelled.adata.obs_names]),
-        )
-        counts = ad.concat([train.adata[:, genes], unlabelled.adata[:, genes]]).X
-        adata = ad.AnnData(counts, obs=obs)
+        adata = joint_anndata(train, unlabelled, genes, CELL_TYPES)
         if self.config.mapping == "query":
             return None, self._fit_query_mapping(adata, train.adata.n_obs), adata
+        return (*self._fit_joint(adata), adata)
+
+    def _fit_joint(self, adata):
+        """scVI and then scANVI on the labelled and unlabelled cells of `adata` together."""
+        import scvi
 
         vae = self._scvi_model(adata)
         vae.train(
@@ -187,7 +199,7 @@ class ScanviAnnotator:
             max_epochs=self.config.scanvi_epochs,
             **self._train_kwargs(adata.n_obs, self.config.scanvi_kl_warmup),
         )
-        return vae, scanvi, adata
+        return vae, scanvi
 
     def fit_predict(self, train: SingleCellData, target: SingleCellData) -> np.ndarray:
         _, scanvi, adata = self.fit_models(train, target)
