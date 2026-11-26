@@ -28,7 +28,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
@@ -55,7 +55,7 @@ from codebase.models.annotation.logreg import LogRegAnnotator
 from codebase.paths import SWEEP_OUTPUT_DIR
 
 LATENT_DIR = SWEEP_OUTPUT_DIR / "2026_11_23_kl_warmup" / "latents"
-CONFIG = SubmissionConfig()
+CONFIG = s2_dev_best()
 SCANVI_WEIGHTS = [0.6, 0.8]
 HEAD_WEIGHTS = [0.0, 0.1, 0.2, 0.3]
 HEADS = {

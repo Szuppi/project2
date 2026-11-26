@@ -5,12 +5,18 @@
 runs `predict_test` of run_submission.py (scANVI once per test patient) with
 the named configuration and writes submission.csv, final_fit.json and
 sweep.log to logs/sweep_outputs/kaggle_submissions/<folder>/. The default of
-run_submission.py is not changed by this script.
+run_submission.py is not changed by this script, and an existing
+submission.csv in the folder is never overwritten.
 
 Names:
+- s2_dev_best: the second Kaggle submission (out-of-fold S 0.04732, Kaggle
+  0.05354): the default with the group specialist at C 0.01 with the stress
+  feature, followed by the cytotoxic NK vs T specialist (soft gate, C 0.1,
+  beta 0.25).
 - arches: the scArches architecture of 2026_11_24_arches_15_seeds (layer norm,
   encoder covariates, dropout 0.2) on 15 scANVI seeds, blend weight 0.9, group
-  specialist beta 0.4, everything else as the default (out-of-fold S 0.04632).
+  specialist beta 0.4, everything else as s2_dev_best (out-of-fold S 0.04632,
+  Kaggle 0.05556).
 """
 
 import sys
@@ -25,8 +31,10 @@ from codebase.experiments.cell_pipeline import BlendConfig
 from codebase.experiments.sweep import Sweep
 from codebase.experiments.threads import pin_threads
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
+from codebase.models.annotation.cytotoxic import CytotoxicConfig
 from codebase.models.annotation.scanvi import ScanviConfig
-from codebase.paths import DATA_DIR
+from codebase.models.annotation.specialist import LYMPHOID_CONFUSION, SpecialistConfig
+from codebase.paths import DATA_DIR, SWEEP_OUTPUT_DIR
 
 ARCHES = ScanviConfig(
     n_hvg=2000,
@@ -38,12 +46,29 @@ ARCHES = ScanviConfig(
 )
 
 
+def s2_dev_best() -> SubmissionConfig:
+    specialist = SpecialistConfig(
+        group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False, C=0.01
+    )
+    cytotoxic = CytotoxicConfig(gate="soft", n_genes_per_type=50, use_modules=False, C=0.1)
+    return replace(
+        SubmissionConfig(),
+        specialist=specialist,
+        stress_feature=True,
+        cytotoxic=cytotoxic,
+        cytotoxic_beta=0.25,
+    )
+
+
 def arches() -> SubmissionConfig:
     blend = BlendConfig(n_scanvi_seeds=15, scanvi_weight=0.9, scanvi=ARCHES)
-    return replace(SubmissionConfig(), blend=blend, beta=0.4)
+    return replace(s2_dev_best(), blend=blend, beta=0.4)
 
 
-NAMED = {"arches": ("3_arches_cv0.04632", arches)}
+NAMED = {
+    "s2_dev_best": ("2_dev_best_cv0.04732", s2_dev_best),
+    "arches": ("3_arches_cv0.04632", arches),
+}
 
 
 def validate(path: Path) -> str:
@@ -66,6 +91,9 @@ def validate(path: Path) -> str:
 def main() -> None:
     pin_threads()
     folder, make_config = NAMED[sys.argv[1]]
+    existing = SWEEP_OUTPUT_DIR / "kaggle_submissions" / folder / "submission.csv"
+    if existing.exists():
+        raise SystemExit(f"{existing} exists; move it away to refit")
     sweep = Sweep(f"kaggle_submissions/{folder}")
     config = make_config()
     sweep.log.info(f"named configuration {sys.argv[1]}: {config}")

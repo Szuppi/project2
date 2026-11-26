@@ -33,7 +33,7 @@ from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.cross_validation import calibrate_out_of_fold, out_of_fold_predictions
 from codebase.experiments.folds import leave_one_patient_out
@@ -52,7 +52,7 @@ from codebase.features.io import load_bulk, load_single_cell
 from codebase.models.annotation.logreg import LogRegAnnotator
 from codebase.models.annotation.scanvi import ScanviConfig
 
-CONFIG = SubmissionConfig()
+CONFIG = s2_dev_best()
 BASE = ScanviConfig(n_hvg=2000, n_latent=30)
 LAYER_NORM = {"use_batch_norm": "none", "use_layer_norm": "both"}
 ARCHES = replace(BASE, **LAYER_NORM, encode_covariates=True, dropout_rate=0.2)

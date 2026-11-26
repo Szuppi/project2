@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.acceptance import acceptance
 from codebase.experiments.cell_pipeline import BlendConfig, blend_out_of_fold
@@ -74,7 +74,7 @@ def main() -> None:
         latent_dir = sweep.output_dir / "latents" / f"seed{seed}"
         scanvi_out_of_fold(replace(ARCHES, seed=seed), latent_dir, sc, folds, sweep.log.info)
 
-    best = SubmissionConfig()
+    best = s2_dev_best()
     best_base, _ = blend_out_of_fold(best.blend, sc, folds, sweep.log.info)
     best_cells = Downstream(best, sc, folds)(best_base)
     if not sweep.is_done(CURRENT_BEST):

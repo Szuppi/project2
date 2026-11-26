@@ -1,24 +1,25 @@
 """Predict the test set with the current best pipeline.
 
-The Kaggle submission (public score 0.05274) used steps 1-3 below with the
-group specialist at C 0.1, without its stress feature and without the
-cytotoxic specialist; `submission_package/` on the main branch reproduces it.
+The default configuration is the first Kaggle submission (s1, public score
+0.05274, out-of-fold S 0.04853), which scored better on Kaggle than the two
+later configurations with a lower cross-validation score (see
+sweeps/named_submissions.py for those: s2_dev_best and arches).
 
 Pipeline (all choices come from the sweeps in this folder, see the README):
 
 1. Cell annotation: 15 scANVI seeds averaged and blended 0.8 / 0.2 with a
    logistic regression on 2000 HVGs; a specialist for T cells, NK cells and
-   Myofibroblasts (C 0.01, with the within-sample z-scored stress score as a
-   feature) refines the blend (beta 0.25); a second specialist for NK vs T
-   cells among CD3+ cytotoxic cells (soft gate, C 0.1) then redistributes
-   their T + NK mass (beta 0.25 times the gate weight). Every temperature is
-   fit on leave-one-patient-out predictions of the training cells.
+   Myofibroblasts (50 genes per type, C 0.1, no stress feature) refines the
+   blend (beta 0.25). The member, blend and specialist temperatures are fit on
+   leave-one-patient-out predictions of the training cells.
 2. scANVI on the test set is fit once per test patient (s5; s6; s9 + s10), so
    that each fit has exactly one unlabelled patient, as in cross-validation.
 3. Bulk deconvolution: weighted constrained least squares against a
    signature built from the bulk's own single-cell sample, weighted by the
-   predicted cell probabilities, with a per-gene sc-to-bulk bias learned
-   on the training bulks.
+   predicted cell probabilities.
+
+Optional steps, off by default: the stress feature of the group specialist,
+the cytotoxic NK vs T specialist behind a CD3 gate, and the mural share.
 
 Output: logs/sweep_outputs/run_submission/submission.csv
 """
@@ -64,16 +65,12 @@ class SubmissionConfig:
     )
     specialist: SpecialistConfig = field(
         default_factory=lambda: SpecialistConfig(
-            group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False, C=0.01
+            group=LYMPHOID_CONFUSION, n_genes_per_type=50, use_modules=False, C=0.1
         )
     )
     beta: float = 0.25
-    stress_feature: bool = True
-    cytotoxic: CytotoxicConfig | None = field(
-        default_factory=lambda: CytotoxicConfig(
-            gate="soft", n_genes_per_type=50, use_modules=False, C=0.1
-        )
-    )
+    stress_feature: bool = False
+    cytotoxic: CytotoxicConfig | None = None
     cytotoxic_beta: float = 0.25
     # Fixed Myofibroblast share for pericyte-like cells, applied after the final
     # temperature (off by default; not validatable by cross-validation).

@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.cross_validation import (
@@ -182,7 +182,7 @@ def paired_comparison(sweep, suffix: str = "") -> pd.DataFrame:
 
 def rescore_with_entry_downstream(sweep, sc, bulk, folds) -> None:
     """Score every screened seed again with the downstream steps of the current run_submission.py."""
-    config = SubmissionConfig()
+    config = s2_dev_best()
     downstream = Downstream(config, sc, folds)
     logreg = config.blend.logreg
     logreg_oof = out_of_fold_predictions(

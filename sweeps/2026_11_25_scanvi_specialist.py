@@ -43,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.acceptance import acceptance
 from codebase.experiments.calibration import apply_temperature, fit_temperature
@@ -70,7 +70,7 @@ from codebase.models.annotation.scanvi_specialist import (
 )
 from codebase.models.annotation.specialist import LYMPHOID_CONFUSION, refine_with_specialist
 
-CONFIG = SubmissionConfig()
+CONFIG = s2_dev_best()
 GROUP = LYMPHOID_CONFUSION
 GATE_THRESHOLD = 0.5
 ARCHITECTURES = {

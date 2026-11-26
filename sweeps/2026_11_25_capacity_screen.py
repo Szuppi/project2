@@ -29,7 +29,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.cross_validation import (
     OutOfFold,
@@ -51,7 +51,7 @@ from codebase.features.io import load_bulk, load_single_cell
 from codebase.models.annotation.logreg import LogRegAnnotator
 from codebase.models.annotation.scanvi import ScanviAnnotator, ScanviConfig
 
-CONFIG = SubmissionConfig()
+CONFIG = s2_dev_best()
 BASE = ScanviConfig(n_hvg=2000, n_latent=30)
 ARCHES = replace(
     BASE, use_batch_norm="none", use_layer_norm="both", encode_covariates=True, dropout_rate=0.2

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from run_submission import SubmissionConfig
+from named_submissions import s2_dev_best
 
 from codebase.experiments.acceptance import acceptance
 from codebase.experiments.calibration import apply_temperature, fit_temperature
@@ -57,7 +57,7 @@ from codebase.models.annotation.specialist import (
     specialist_cache_config,
 )
 
-CONFIG = SubmissionConfig()
+CONFIG = s2_dev_best()
 WEIGHTS_FULL = [0.0, 0.2, 0.5]
 SEEDS = [0, 1, 2]
 SCANVI_WEIGHT = 0.8
