@@ -91,13 +91,15 @@ class SignatureDeconvolver:
     bulk's own single-cell sample, weighted by their (predicted) cell-type
     probabilities. The gene bias and residual variances are always fit on the
     labelled training bulks, each with the signature of the same kind built
-    from true labels.
+    from true labels; `bias_trim` replaces the median of the bias by a
+    trimmed mean (see fit_gene_bias).
     """
 
-    def __init__(self, signature_source: str):
+    def __init__(self, signature_source: str, bias_trim: float | None = None):
         if signature_source not in SIGNATURE_SOURCES:
             raise ValueError(f"unknown signature source {signature_source!r}")
         self.signature_source = signature_source
+        self.bias_trim = bias_trim
 
     def fit(self, train_sc: SingleCellData, train_bulk: BulkData) -> "SignatureDeconvolver":
         labels = np.eye(len(CELL_TYPES))[train_sc.labels()]
@@ -114,7 +116,7 @@ class SignatureDeconvolver:
             }
             signatures = {b: per_sample[train_bulk.metadata.loc[b, "sample"]] for b in bulk_ids}
         self.training_signatures_ = signatures
-        self.bias_ = fit_gene_bias(train_bulk, bulk_ids, signatures)
+        self.bias_ = fit_gene_bias(train_bulk, bulk_ids, signatures, self.bias_trim)
         self.residual_var_ = residual_variance(train_bulk, bulk_ids, signatures, self.bias_)
         return self
 
