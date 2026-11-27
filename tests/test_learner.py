@@ -90,3 +90,26 @@ def test_learner_predicts_proportions_and_is_deterministic():
     assert np.allclose(a.sum(axis=1), 1)
     assert (a.to_numpy() >= 0).all()
     assert np.array_equal(a.to_numpy(), b.to_numpy())
+
+
+def test_replicates_average_runs_with_shifted_seeds():
+    train = _cells(["s1", "s2"], 60, 6)
+    bulk, signatures = _bulks(train, 7)
+    target = _cells(["s5"], 50, 8)
+    target_probs = np.random.default_rng(9).dirichlet(np.ones(len(CELL_TYPES)), size=50)
+    deconvolver = SimpleNamespace(training_signatures_=signatures, bias_=np.ones(N_GENES))
+    config = replace(LearnerConfig(), n_per_sample=16, epochs=2, seeds=(0,), hidden=(8,))
+    target_bulk = bulk.subset(["s1_0", "s2_1"])
+
+    def predict(cfg):
+        return (
+            PseudobulkLearner(cfg)
+            .fit(train, bulk, deconvolver, target, target_probs)
+            .predict(target_bulk)
+            .to_numpy()
+        )
+
+    both = predict(replace(config, replicates=2))
+    first = predict(config)
+    second = predict(replace(config, simulation_seed=1, seeds=(1,)))
+    assert np.allclose(both, (first + second) / 2, atol=1e-6)

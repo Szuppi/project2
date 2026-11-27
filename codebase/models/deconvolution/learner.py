@@ -18,7 +18,9 @@ does not rely on genes whose single-cell -> bulk relation is unstable.
 
 Input features: log1p(CPM), standardised per profile. An MLP with softmax
 output is trained with the Brier (squared error) loss for each seed, and the
-seeds' predictions are averaged.
+seeds' predictions are averaged. With `replicates` r > 1 the whole procedure
+is repeated with simulation seeds simulation_seed + i and network seeds
+shifted by i * len(seeds) (i < r), and all networks are averaged.
 """
 
 import os
@@ -45,6 +47,7 @@ class LearnerConfig:
     seeds: tuple[int, ...] = (0, 1, 2)
     bias_jitter: float = 0.5
     simulation_seed: int = 0
+    replicates: int = 1
 
 
 def sample_index(sample: str) -> int:
@@ -85,28 +88,32 @@ class PseudobulkLearner:
         spread = bias_spread(train_bulk, deconvolver.training_signatures_)
         train_samples = sorted(set(train_sc.samples), key=sample_index)
         target_samples = sorted(set(target_sc.samples), key=sample_index)
-        rng = np.random.default_rng(
-            [self.config.simulation_seed]
-            + [sample_index(s) for s in train_samples]
-            + [1000]
-            + [sample_index(s) for s in target_samples]
-        )
-        torch.manual_seed(self.config.simulation_seed)
         labels = train_sc.labels()
-        features, targets = [], []
-        for data, samples, typed, soft in [
-            (train_sc, train_samples, labels, np.eye(N_TYPES)[labels]),
-            (target_sc, target_samples, target_probs.argmax(axis=1), target_probs),
-        ]:
-            for sample in samples:
-                mask = data.samples == sample
-                counts, target = self._simulate(
-                    simulator, spread, data, mask, typed[mask], soft[mask], rng
-                )
-                features.append(self._features(counts))
-                targets.append(target)
-        x, y = torch.cat(features), torch.cat(targets)
-        self.networks_ = [self._train(x, y, seed) for seed in self.config.seeds]
+        self.networks_ = []
+        for replicate in range(self.config.replicates):
+            simulation_seed = self.config.simulation_seed + replicate
+            rng = np.random.default_rng(
+                [simulation_seed]
+                + [sample_index(s) for s in train_samples]
+                + [1000]
+                + [sample_index(s) for s in target_samples]
+            )
+            torch.manual_seed(simulation_seed)
+            features, targets = [], []
+            for data, samples, typed, soft in [
+                (train_sc, train_samples, labels, np.eye(N_TYPES)[labels]),
+                (target_sc, target_samples, target_probs.argmax(axis=1), target_probs),
+            ]:
+                for sample in samples:
+                    mask = data.samples == sample
+                    counts, target = self._simulate(
+                        simulator, spread, data, mask, typed[mask], soft[mask], rng
+                    )
+                    features.append(self._features(counts))
+                    targets.append(target)
+            x, y = torch.cat(features), torch.cat(targets)
+            shift = replicate * len(self.config.seeds)
+            self.networks_ += [self._train(x, y, seed + shift) for seed in self.config.seeds]
         return self
 
     def predict(self, bulk: BulkData) -> pd.DataFrame:

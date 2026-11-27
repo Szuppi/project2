@@ -50,6 +50,9 @@ CONFIGS = {
     "trim0.3_learner_rep2": BulkModelConfig(
         trimmed_bias_member=0.3, learner=replace(LEARNER, simulation_seed=2, seeds=(6, 7, 8))
     ),
+    "trim0.3_learner_x3": BulkModelConfig(
+        trimmed_bias_member=0.3, learner=replace(LEARNER, replicates=3)
+    ),
 }
 
 
