@@ -28,6 +28,8 @@ KEY_OMITTED_DEFAULTS = {
     "mapping": "joint",
     "query_epochs": 100,
     "n_samples_per_label": None,
+    "classification_ratio": 50,
+    "linear_classifier": False,
 }
 
 

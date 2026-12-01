@@ -35,6 +35,8 @@ def test_changed_options_change_the_key():
         {"mapping": "query"},
         {"mapping": "query", "query_epochs": 200},
         {"n_samples_per_label": 300},
+        {"classification_ratio": 100},
+        {"linear_classifier": True},
     ]:
         config = asdict(replace(ScanviConfig(), **changed))
         assert cache_key("scanvi_test", config, "cells") != cache_key(

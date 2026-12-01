@@ -71,6 +71,9 @@ class ScanviConfig:
     query_epochs: int = 100
     # labelled cells drawn per cell type in every scANVI epoch (None: all labelled cells)
     n_samples_per_label: int | None = None
+    # weight of the classification loss in scANVI, and a linear instead of an MLP classifier
+    classification_ratio: int = 50
+    linear_classifier: bool = False
 
 
 def joint_anndata(
@@ -148,6 +151,20 @@ class ScanviAnnotator:
             dropout_rate=self.config.dropout_rate,
         )
 
+    def _scanvi_model(self, vae):
+        import scvi
+
+        return scvi.model.SCANVI.from_scvi_model(
+            vae,
+            unlabeled_category=UNLABELLED,
+            linear_classifier=self.config.linear_classifier,
+        )
+
+    def _scanvi_train_kwargs(self, n_cells: int) -> dict:
+        kwargs = self._train_kwargs(n_cells, self.config.scanvi_kl_warmup)
+        kwargs["plan_kwargs"]["classification_ratio"] = self.config.classification_ratio
+        return kwargs
+
     def _fit_query_mapping(self, adata, n_train: int):
         """scVI and scANVI on the training cells, then the scANVI model mapped to the rest."""
         import scvi
@@ -158,13 +175,10 @@ class ScanviAnnotator:
             max_epochs=self.config.scvi_epochs,
             **self._train_kwargs(n_train, self.config.scvi_kl_warmup),
         )
-        scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
-        scanvi.train(
-            max_epochs=self.config.scanvi_epochs,
-            **self._train_kwargs(n_train, self.config.scanvi_kl_warmup),
-        )
+        scanvi = self._scanvi_model(vae)
+        scanvi.train(max_epochs=self.config.scanvi_epochs, **self._scanvi_train_kwargs(n_train))
         mapped = scvi.model.SCANVI.load_query_data(query, scanvi)
-        query_kwargs = self._train_kwargs(query.n_obs, self.config.scanvi_kl_warmup)
+        query_kwargs = self._scanvi_train_kwargs(query.n_obs)
         query_kwargs["plan_kwargs"]["weight_decay"] = 0.0
         mapped.train(max_epochs=self.config.query_epochs, **query_kwargs)
         return mapped
@@ -192,15 +206,14 @@ class ScanviAnnotator:
 
     def _fit_joint(self, adata):
         """scVI and then scANVI on the labelled and unlabelled cells of `adata` together."""
-        import scvi
 
         vae = self._scvi_model(adata)
         vae.train(
             max_epochs=self.config.scvi_epochs,
             **self._train_kwargs(adata.n_obs, self.config.scvi_kl_warmup),
         )
-        scanvi = scvi.model.SCANVI.from_scvi_model(vae, unlabeled_category=UNLABELLED)
-        scanvi_kwargs = self._train_kwargs(adata.n_obs, self.config.scanvi_kl_warmup)
+        scanvi = self._scanvi_model(vae)
+        scanvi_kwargs = self._scanvi_train_kwargs(adata.n_obs)
         if self.config.n_samples_per_label is not None:
             scanvi_kwargs["n_samples_per_label"] = self.config.n_samples_per_label
         scanvi.train(max_epochs=self.config.scanvi_epochs, **scanvi_kwargs)
