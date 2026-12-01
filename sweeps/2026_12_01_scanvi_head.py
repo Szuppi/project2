@@ -2,8 +2,10 @@
 
 Each variant changes one option of the s1 scANVI (2000 HVGs, 30 latent
 dimensions, classification ratio 50, MLP classifier, 30 fine-tuning epochs):
-the weight of the classification loss (10, 100), a linear classifier, or 20
-or 60 fine-tuning epochs.
+the weight of the classification loss (10, 100), a linear classifier, or 20,
+60 or 100 fine-tuning epochs. The 100-epoch variant was added after seed 0,
+where 60 epochs were better and 20 worse than the default, so its selection
+is not independent of those results.
 
 Each seed is scored as a one-seed pipeline with s1's downstream steps, paired
 with the default of the same seed, as it is and with P7's endothelial cells
@@ -44,6 +46,7 @@ VARIANTS = {
     "linear": replace(BASE, linear_classifier=True),
     "epochs60": replace(BASE, scanvi_epochs=60),
     "epochs20": replace(BASE, scanvi_epochs=20),
+    "epochs100": replace(BASE, scanvi_epochs=100),
 }
 SEEDS = [0, 1, 2]
 
