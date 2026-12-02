@@ -35,7 +35,11 @@ class GeneBooster:
             early_stopping=False,
             random_state=self.config.seed,
         ).fit(log_cp10k(train.adata.X)[:, genes].toarray(), train.labels())
-        probs = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
-        target_features = log_cp10k(target.adata.X)[:, genes].toarray()
-        probs[:, model.classes_] = model.predict_proba(target_features)
-        return probs
+        probs = model.predict_proba(log_cp10k(target.adata.X)[:, genes].toarray())
+        if len(model.classes_) == len(CELL_TYPES):
+            # Returned as is: its column-major layout changes the last bit of later
+            # row sums, and the selected submission was made from this array.
+            return probs
+        full = np.zeros((target.adata.n_obs, len(CELL_TYPES)))
+        full[:, model.classes_] = probs
+        return full

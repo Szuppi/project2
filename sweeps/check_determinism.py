@@ -60,8 +60,8 @@ def single_run(run_dir) -> None:
     sc = stratified_subset(load_single_cell("train"), TRAIN_FRACTION)
     bulk = load_bulk("train")
     test_sc, test_bulk = load_single_cell("test"), load_bulk("test")
-    cells, bulk_pred, temperatures = predict_test(config, sc, bulk, test_sc, test_bulk)
-    write_outputs(run_dir, config, test_sc, test_bulk, cells, bulk_pred, temperatures)
+    predictions = predict_test(config, sc, bulk, test_sc, test_bulk)
+    write_outputs(run_dir, config, test_sc, test_bulk, predictions)
 
 
 def main() -> None:
