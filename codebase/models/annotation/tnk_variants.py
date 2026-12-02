@@ -12,6 +12,7 @@ model:
   the weights come from a logistic regression of the other training patients;
 - relative kernel: a logistic regression on random Fourier features of an RBF
   kernel;
+- standardised logistic regression on the same features;
 - Brier tree: a boosted regression tree on the NK indicator, which fits the
   Brier score directly.
 
@@ -98,6 +99,12 @@ def relative_kernel(x: np.ndarray, is_nk: np.ndarray, x_target: np.ndarray) -> n
         kernel.fit_transform(standardised), is_nk
     )
     return classifier.predict_proba(kernel.transform(scaler.transform(x_target)))
+
+
+def standardised_logreg(x: np.ndarray, is_nk: np.ndarray, x_target: np.ndarray) -> np.ndarray:
+    scaler = StandardScaler().fit(x)
+    classifier = LogisticRegression(C=0.03, max_iter=2000).fit(scaler.transform(x), is_nk)
+    return classifier.predict_proba(scaler.transform(x_target))
 
 
 def brier_tree(
