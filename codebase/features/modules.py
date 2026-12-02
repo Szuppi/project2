@@ -26,11 +26,13 @@ GENE_MODULES = {
 }  # fmt: skip
 
 
-def module_scores(log_expression: sp.spmatrix, gene_names) -> np.ndarray:
+def module_scores(
+    log_expression: sp.spmatrix, gene_names, modules: dict[str, list[str]] = GENE_MODULES
+) -> np.ndarray:
     """Mean log-CP10k expression of each module's genes (cells x modules)."""
     position = {gene: i for i, gene in enumerate(gene_names)}
     columns = []
-    for genes in GENE_MODULES.values():
+    for genes in modules.values():
         indices = [position[g] for g in genes if g in position]
         columns.append(np.asarray(log_expression[:, indices].mean(axis=1)).ravel())
     return np.column_stack(columns)

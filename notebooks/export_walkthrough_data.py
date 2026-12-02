@@ -27,6 +27,7 @@ SWEEPS = [
     "2026_11_21_scanvi_test_pool",
     "2026_11_21_simulated_residual",
     "2026_11_21_scanvi_15_seeds",
+    "2026_11_23_specialist_genes",
 ]
 # nested configurations that are spelled out in the label and other columns already
 NESTED_COLUMNS = ["logreg", "scanvi", "bulk", "simulation", "correction"]
@@ -41,6 +42,7 @@ COMPARISONS = {
     "acceptance_simulated_residual.json": "2026_11_21_simulated_residual/comparison.json",
     "acceptance_15_seeds.json": "2026_11_21_scanvi_15_seeds/comparison.json",
     "protocol_comparison.json": "2026_11_21_final_fit_protocols/protocol_comparison.json",
+    "acceptance_specialist_genes.json": "2026_11_23_specialist_genes/comparison.json",
 }
 
 

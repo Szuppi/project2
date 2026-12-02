@@ -15,6 +15,31 @@ import numpy as np
 from codebase.features.io import data_checksums
 from codebase.paths import FEATURE_CACHE_DIR
 
+# Options added after cache entries already existed, with the value that reproduces the
+# earlier behaviour. A configuration that keeps this value is hashed without the option,
+# so it still finds the entries written before the option was introduced.
+KEY_OMITTED_DEFAULTS = {
+    "scvi_kl_warmup": 400,
+    "scanvi_kl_warmup": 400,
+    "use_batch_norm": "both",
+    "use_layer_norm": "none",
+    "encode_covariates": False,
+    "dropout_rate": 0.1,
+    "mapping": "joint",
+    "query_epochs": 100,
+    "n_samples_per_label": None,
+    "classification_ratio": 50,
+    "linear_classifier": False,
+}
+
+
+def key_config(config: dict) -> dict:
+    return {
+        name: value
+        for name, value in config.items()
+        if not (name in KEY_OMITTED_DEFAULTS and value == KEY_OMITTED_DEFAULTS[name])
+    }
+
 
 def cells_fingerprint(barcodes) -> str:
     digest = hashlib.sha256()
@@ -25,7 +50,12 @@ def cells_fingerprint(barcodes) -> str:
 
 def cache_key(step: str, config: dict, fit_cells: str) -> str:
     payload = json.dumps(
-        {"step": step, "config": config, "fit_cells": fit_cells, "data": data_checksums()},
+        {
+            "step": step,
+            "config": key_config(config),
+            "fit_cells": fit_cells,
+            "data": data_checksums(),
+        },
         sort_keys=True,
     )
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
