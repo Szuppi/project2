@@ -56,11 +56,10 @@ def _oof(name: str, model: Callable, model_config, sc, folds, log) -> OutOfFold:
     )
 
 
-def blend_out_of_fold(
+def blend_components_out_of_fold(
     config: BlendConfig, sc: SingleCellData, folds: list[Fold], log: Callable = print
-) -> tuple[np.ndarray, dict]:
-    """Calibrated out-of-fold blend and the temperatures needed to reproduce it on new cells."""
-    labels = sc.labels()
+) -> tuple[dict[str, np.ndarray], dict]:
+    """Temperature-scaled out-of-fold probabilities of scANVI and logreg, and their temperatures."""
     logreg_cells, logreg_t = calibrate_out_of_fold(
         _oof("logreg", LogRegAnnotator, config.logreg, sc, folds, log), sc, "none"
     )
@@ -71,12 +70,35 @@ def blend_out_of_fold(
         np.mean([o.probs for o in seed_oofs], axis=0), seed_oofs[0].fold, seed_oofs[0].train_priors
     )
     scanvi_cells, scanvi_t = calibrate_out_of_fold(averaged, sc, "none")
+    components = {"scanvi": scanvi_cells, "logreg": logreg_cells}
+    return components, {"logreg": logreg_t, "scanvi": scanvi_t}
 
+
+def blend_out_of_fold(
+    config: BlendConfig, sc: SingleCellData, folds: list[Fold], log: Callable = print
+) -> tuple[np.ndarray, dict]:
+    """Calibrated out-of-fold blend and the temperatures needed to reproduce it on new cells."""
+    labels = sc.labels()
+    components, temperatures = blend_components_out_of_fold(config, sc, folds, log)
     weights = [config.scanvi_weight, 1 - config.scanvi_weight]
-    pooled = blend([scanvi_cells, logreg_cells], weights)
-    blend_t = fit_temperature(pooled, labels)
-    temperatures = {"logreg": logreg_t, "scanvi": scanvi_t, "blend": blend_t}
-    return apply_temperature(pooled, blend_t), temperatures
+    pooled = blend([components["scanvi"], components["logreg"]], weights)
+    temperatures["blend"] = fit_temperature(pooled, labels)
+    return apply_temperature(pooled, temperatures["blend"]), temperatures
+
+
+def scanvi_test(
+    config: BlendConfig,
+    sc: SingleCellData,
+    test_sc: SingleCellData,
+    temperature: float,
+    per_patient: bool = False,
+) -> np.ndarray:
+    """Seed-averaged, temperature-scaled scANVI probabilities of the test cells."""
+    raws = [
+        _scanvi_test_predictions(scanvi_config, sc, test_sc, per_patient)
+        for scanvi_config in _scanvi_seed_configs(config)
+    ]
+    return apply_temperature(np.mean(raws, axis=0), temperature)
 
 
 def blend_test(
@@ -95,13 +117,7 @@ def blend_test(
         raw, test_sc.samples, temperatures["logreg"], train_prior, "none"
     )
 
-    raws = [
-        _scanvi_test_predictions(scanvi_config, sc, test_sc, per_patient)
-        for scanvi_config in _scanvi_seed_configs(config)
-    ]
-    scanvi_cells = postprocess_cells(
-        np.mean(raws, axis=0), test_sc.samples, temperatures["scanvi"], train_prior, "none"
-    )
+    scanvi_cells = scanvi_test(config, sc, test_sc, temperatures["scanvi"], per_patient)
     weights = [config.scanvi_weight, 1 - config.scanvi_weight]
     return apply_temperature(blend([scanvi_cells, logreg_cells], weights), temperatures["blend"])
 

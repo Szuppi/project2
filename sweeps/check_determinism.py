@@ -1,12 +1,12 @@
 """Check that the submission pipeline gives identical results when run twice with the same seeds.
 
 A reduced version of `run_submission.py` (2 scANVI seeds, short training, a
-stratified 20 % of the training cells, all test cells) is run twice, each time
-in a fresh process with an empty cache, and the two submission files must be
-byte-identical. The reduced run goes through every component of the full
-pipeline: cross-validated scANVI and logistic regression, temperature fits,
-the specialist, the per-patient scANVI fits on the test set and the bulk
-deconvolution. It takes about 5 minutes on one GPU.
+stratified 20 % of the training cells, all test cells, short booster, expert
+and bulk network fits) is run three times, each time in a fresh process. Runs 1
+and 2 start with an empty cache. Run 3 reuses the cache of run 2, so it also
+checks that the later steps do not depend on whether scANVI was trained in the
+same process. The three submission files must be byte-identical. The reduced
+run goes through every component of the full pipeline.
 
 What it cannot show: randomness in a code path that only the full
 configuration reaches, and equality across different GPUs, drivers or library
@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 from run_submission import SubmissionConfig, predict_test, write_outputs
 
+from codebase.experiments.threads import pin_threads
 from codebase.features.io import load_bulk, load_single_cell
 from codebase.paths import LOGS_DIR
 
@@ -36,6 +37,10 @@ def reduced_config() -> SubmissionConfig:
     config = SubmissionConfig()
     scanvi = replace(config.blend.scanvi, scvi_epochs=20, scanvi_epochs=5)
     config.blend = replace(config.blend, scanvi=scanvi, n_scanvi_seeds=2)
+    config.booster = replace(config.booster, max_iter=10)
+    config.tnk_expert = replace(config.tnk_expert, max_iter=20)
+    learner = replace(config.bulk.learner, n_per_sample=100, epochs=2, seeds=(0, 1), replicates=2)
+    config.bulk = replace(config.bulk, learner=learner)
     return config
 
 
@@ -62,25 +67,26 @@ def single_run(run_dir) -> None:
 def main() -> None:
     shutil.rmtree(CHECK_DIR, ignore_errors=True)
     submissions = []
-    for run in (1, 2):
+    for run, cache in ((1, "run_1"), (2, "run_2"), (3, "run_2")):
         run_dir = CHECK_DIR / f"run_{run}"
         run_dir.mkdir(parents=True)
-        print(f"run {run}: fresh process, empty cache in {run_dir}", flush=True)
-        environment = {**os.environ, "ML4G_LOGS_DIR": str(run_dir / "logs")}
+        print(f"run {run}: fresh process, cache of {cache}", flush=True)
+        environment = {**os.environ, "ML4G_LOGS_DIR": str(CHECK_DIR / cache / "logs")}
         subprocess.run(
             [sys.executable, __file__, "--single-run", str(run_dir)], env=environment, check=True
         )
         submissions.append(run_dir / "submission.csv")
 
-    if filecmp.cmp(*submissions, shallow=False):
-        print("deterministic: the two submission files are byte-identical")
+    if all(filecmp.cmp(submissions[0], other, shallow=False) for other in submissions[1:]):
+        print("deterministic: the three submission files are byte-identical")
         return
-    first, second = (pd.read_csv(path, index_col="id") for path in submissions)
-    difference = np.abs(first.to_numpy() - second.loc[first.index].to_numpy()).max()
-    sys.exit(f"NOT deterministic: largest difference between the runs is {difference:.3g}")
+    first, *others = (pd.read_csv(path, index_col="id") for path in submissions)
+    differences = [np.abs(first - other.loc[first.index]).to_numpy().max() for other in others]
+    sys.exit(f"NOT deterministic: largest differences of runs 2 and 3 to run 1 are {differences}")
 
 
 if __name__ == "__main__":
+    pin_threads()
     if len(sys.argv) == 3 and sys.argv[1] == "--single-run":
         single_run(Path(sys.argv[2]))
     else:

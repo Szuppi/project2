@@ -12,6 +12,7 @@ their true proportions.
 
 import numpy as np
 import scipy.sparse as sp
+from scipy import stats
 
 from codebase.features.io import BulkData, SingleCellData
 
@@ -29,14 +30,19 @@ def sample_signature(sc: SingleCellData, sample: str, cell_weights: np.ndarray) 
 
 
 def fit_gene_bias(
-    bulk: BulkData, bulk_ids: list[str], signatures: dict[str, np.ndarray]
+    bulk: BulkData,
+    bulk_ids: list[str],
+    signatures: dict[str, np.ndarray],
+    trim: float | None = None,
 ) -> np.ndarray:
     """Per-gene multiplicative bulk / single-cell factor from labelled bulk samples.
 
     `signatures` maps each bulk id to the signature used to predict it (the
     pooled training signature, or the signature of the bulk's own sample).
     One pseudo-count is added to both sides of the ratio so that lowly
-    expressed genes are shrunk towards a factor of one.
+    expressed genes are shrunk towards a factor of one. The log ratios are
+    combined by their median, or by the mean after cutting the share `trim`
+    from each end.
     """
     log_ratios = []
     for bulk_id in bulk_ids:
@@ -44,7 +50,9 @@ def fit_gene_bias(
         expected = signatures[bulk_id] @ bulk.proportions.loc[bulk_id].to_numpy()
         expected = expected / expected.sum() * observed.sum()
         log_ratios.append(np.log((observed + 1.0) / (expected + 1.0)))
-    return np.exp(np.median(log_ratios, axis=0))
+    if trim is None:
+        return np.exp(np.median(log_ratios, axis=0))
+    return np.exp(stats.trim_mean(log_ratios, trim, axis=0))
 
 
 def residual_variance(

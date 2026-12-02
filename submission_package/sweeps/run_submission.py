@@ -1,17 +1,20 @@
 """Reproduce the selected Kaggle submission from the competition data.
 
-Pipeline (all choices come from the sweeps in this folder, see the README):
+1. Base cell probabilities: 15 scANVI seeds averaged and blended 0.8 / 0.2 with
+   a logistic regression on 2000 HVGs; a specialist for T cells, NK cells and
+   Myofibroblasts refines the blend (beta 0.25). scANVI is fit once per test
+   patient (s5; s6; s9 + s10), so that each fit has exactly one unlabelled
+   patient, as in cross-validation.
+2. Bulk deconvolution, from the base cell probabilities: the mean of weighted
+   constrained least squares (W-CLS) with a median gene bias, W-CLS with a
+   trimmed-mean gene bias, and neural networks trained on simulated bulks.
+3. T/NK split of the cells: first replaced by the split of the same blend and
+   specialist with a gene booster in place of the logistic regression, then
+   mixed 50 / 50 with a T/NK expert averaged over left-out patients. The T + NK
+   probability of each cell, the other types and the bulk rows stay as they are.
 
-1. Cell annotation: 15 scANVI seeds averaged and blended 0.8 / 0.2 with a
-   logistic regression on 2000 HVGs; a specialist for T cells, NK cells and
-   Myofibroblasts refines the blend (beta 0.25). Every temperature is fit on
-   leave-one-patient-out predictions of the training cells.
-2. scANVI on the test set is fit once per test patient (s5; s6; s9 + s10), so
-   that each fit has exactly one unlabelled patient, as in cross-validation.
-3. Bulk deconvolution: weighted constrained least squares against a
-   signature built from the bulk's own single-cell sample, weighted by the
-   predicted cell probabilities, with a per-gene sc-to-bulk bias learned
-   on the training bulks.
+Every temperature is fit on leave-one-patient-out predictions of the training
+cells. The README explains how the settings were chosen.
 
 Output: logs/sweep_outputs/run_submission/submission.csv
 """
@@ -24,21 +27,39 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import torch
 
 from codebase.experiments.calibration import apply_temperature, fit_temperature
-from codebase.experiments.cell_pipeline import BlendConfig, blend_out_of_fold, blend_test
+from codebase.experiments.cell_pipeline import (
+    BlendConfig,
+    blend_components_out_of_fold,
+    blend_out_of_fold,
+    blend_test,
+    scanvi_test,
+)
 from codebase.experiments.cross_validation import fit_and_predict, out_of_fold_predictions
 from codebase.experiments.folds import leave_one_patient_out
-from codebase.experiments.pipeline import BulkModelConfig, deconvolve_test
+from codebase.experiments.pipeline import BulkModelConfig, blend, deconvolve_test
 from codebase.experiments.submission import write_submission
 from codebase.experiments.sweep import Sweep
+from codebase.experiments.threads import pin_threads
 from codebase.features.io import BulkData, SingleCellData, load_bulk, load_single_cell
+from codebase.models.annotation.gene_booster import GeneBooster, GeneBoosterConfig
 from codebase.models.annotation.specialist import (
     LYMPHOID_CONFUSION,
     GroupSpecialist,
     SpecialistConfig,
     refine_with_specialist,
 )
+from codebase.models.annotation.tnk_expert import (
+    NK_CELLS,
+    TNK,
+    TnkExpert,
+    TnkExpertConfig,
+    fit_tnk_temperature,
+    replace_tnk_split,
+)
+from codebase.models.deconvolution.learner import LearnerConfig
 
 
 @dataclass
@@ -52,7 +73,86 @@ class SubmissionConfig:
         )
     )
     beta: float = 0.25
-    bulk: BulkModelConfig = field(default_factory=BulkModelConfig)
+    bulk: BulkModelConfig = field(
+        default_factory=lambda: BulkModelConfig(
+            trimmed_bias_member=0.3, learner=LearnerConfig(replicates=3)
+        )
+    )
+    booster: GeneBoosterConfig = field(default_factory=GeneBoosterConfig)
+    tnk_expert: TnkExpertConfig = field(default_factory=TnkExpertConfig)
+    tnk_expert_weight: float = 0.5
+
+
+def booster_blend(
+    config: SubmissionConfig,
+    sc: SingleCellData,
+    test_sc: SingleCellData,
+    specialist_oof: np.ndarray,
+    specialist_test: np.ndarray,
+    temperatures: dict,
+    log: Callable[[str], None],
+) -> np.ndarray:
+    """Test probabilities of the base model with the gene booster as the second blend member.
+
+    Adds the temperatures of the booster, its blend and the refined blend to `temperatures`.
+    """
+    folds, labels = leave_one_patient_out(sc), sc.labels()
+    booster = partial(GeneBooster, config.booster)
+    weights = [config.blend.scanvi_weight, 1 - config.blend.scanvi_weight]
+    group = config.specialist.group
+
+    components, _ = blend_components_out_of_fold(config.blend, sc, folds, log)
+    raw_oof = out_of_fold_predictions(
+        "gene_booster", booster, asdict(config.booster), sc, folds, config.booster.seed, log
+    ).probs
+    temperatures["booster"] = fit_temperature(raw_oof, labels)
+    booster_oof = apply_temperature(raw_oof, temperatures["booster"])
+    blend_oof = blend([components["scanvi"], booster_oof], weights)
+    temperatures["booster_blend"] = fit_temperature(blend_oof, labels)
+    refined_oof = refine_with_specialist(
+        apply_temperature(blend_oof, temperatures["booster_blend"]),
+        specialist_oof,
+        group,
+        config.beta,
+    )
+    temperatures["booster_specialist"] = fit_temperature(refined_oof, labels)
+
+    _, raw_test = fit_and_predict(booster, sc, test_sc, config.booster.seed)
+    scanvi = scanvi_test(config.blend, sc, test_sc, temperatures["scanvi"], per_patient=True)
+    blend_probs = blend([scanvi, apply_temperature(raw_test, temperatures["booster"])], weights)
+    refined = refine_with_specialist(
+        apply_temperature(blend_probs, temperatures["booster_blend"]),
+        specialist_test,
+        group,
+        config.beta,
+    )
+    return apply_temperature(refined, temperatures["booster_specialist"])
+
+
+def tnk_expert_split(
+    config: SubmissionConfig, sc: SingleCellData, test_sc: SingleCellData, temperatures: dict
+) -> np.ndarray:
+    """Calibrated T/NK split (columns T, NK) of the test cells from the averaged expert.
+
+    The temperature is fit on the true T and NK cells and added to `temperatures`.
+    """
+    expert = partial(TnkExpert, config.tnk_expert)
+    seed, labels = config.tnk_expert.seed, sc.labels()
+    oof = out_of_fold_predictions(
+        "tnk_expert",
+        expert,
+        asdict(config.tnk_expert),
+        sc,
+        leave_one_patient_out(sc),
+        seed,
+        log=lambda _: None,  # the accuracy over all nine types says nothing about this model
+    ).probs
+    is_tnk = np.isin(labels, TNK)
+    temperatures["tnk_expert"] = fit_tnk_temperature(
+        oof[is_tnk][:, TNK], labels[is_tnk] == NK_CELLS
+    )
+    _, raw = fit_and_predict(expert, sc, test_sc, seed)
+    return apply_temperature(raw[:, TNK], temperatures["tnk_expert"])
 
 
 def predict_test(
@@ -87,6 +187,15 @@ def predict_test(
 
     log("bulk deconvolution")
     bulk_pred = deconvolve_test(sc, bulk, test_sc, cells, test_bulk, config.bulk)
+
+    log("gene booster and T/NK expert")
+    booster_cells = booster_blend(
+        config, sc, test_sc, specialist_oof, specialist_test, temperatures, log
+    )
+    booster_split = booster_cells[:, TNK] / booster_cells[:, TNK].sum(axis=1, keepdims=True)
+    cells = replace_tnk_split(cells, booster_split)
+    expert_split = tnk_expert_split(config, sc, test_sc, temperatures)
+    cells = replace_tnk_split(cells, expert_split, config.tnk_expert_weight)
     return cells, bulk_pred, temperatures
 
 
@@ -107,6 +216,9 @@ def write_outputs(
 
 
 def main() -> None:
+    pin_threads()
+    if not torch.cuda.is_available():
+        raise SystemExit("a CUDA GPU is needed: the bulk networks give different results on a CPU")
     sweep = Sweep(Path(__file__).stem)
     config = SubmissionConfig()
     sc, bulk = load_single_cell("train"), load_bulk("train")
