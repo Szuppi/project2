@@ -11,7 +11,9 @@ model:
 - boundary tree: the same, with the cells near the T/NK boundary upweighted;
   the weights come from a logistic regression of the other training patients;
 - relative kernel: a logistic regression on random Fourier features of an RBF
-  kernel.
+  kernel;
+- Brier tree: a boosted regression tree on the NK indicator, which fits the
+  Brier score directly.
 
 The marker tree instead uses the log-CP10k expression of the 50 genes with the
 highest Wilcoxon score for T and for NK cells.
@@ -20,7 +22,7 @@ Every function returns the probabilities of the target rows in the columns T, NK
 """
 
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.kernel_approximation import RBFSampler
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
@@ -96,6 +98,29 @@ def relative_kernel(x: np.ndarray, is_nk: np.ndarray, x_target: np.ndarray) -> n
         kernel.fit_transform(standardised), is_nk
     )
     return classifier.predict_proba(kernel.transform(scaler.transform(x_target)))
+
+
+def brier_tree(
+    x: np.ndarray, is_nk: np.ndarray, x_target: np.ndarray, sample_weight=None
+) -> np.ndarray:
+    """Boosted regression of the NK indicator (squared error), clipped to [1e-4, 1 - 1e-4]."""
+    model = HistGradientBoostingRegressor(
+        max_iter=TREE.max_iter,
+        learning_rate=TREE.learning_rate,
+        max_leaf_nodes=TREE.max_leaf_nodes,
+        min_samples_leaf=TREE.min_samples_leaf,
+        l2_regularization=TREE.l2_regularization,
+        early_stopping=False,
+        random_state=TREE.seed,
+    ).fit(x, is_nk, sample_weight=sample_weight)
+    p_nk = np.clip(model.predict(x_target), 1e-4, 1 - 1e-4)
+    return np.column_stack((1 - p_nk, p_nk))
+
+
+def patient_balanced_weights(patients: np.ndarray) -> np.ndarray:
+    """Weights that give every patient the same total weight (mean weight one)."""
+    _, groups, counts = np.unique(patients, return_inverse=True, return_counts=True)
+    return len(patients) / (len(counts) * counts[groups])
 
 
 def marker_tree(train: SingleCellData, target: SingleCellData, n_genes: int = 50) -> np.ndarray:
