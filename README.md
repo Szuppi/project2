@@ -1,6 +1,6 @@
 # ML4G Project 2: cell-type annotation and bulk deconvolution
 
-Selected Kaggle submission: public score **0.04457**; local leave-one-patient-out cross-validation: 0.0449.
+Selected Kaggle submission: public score **0.04457**; local leave-one-patient-out cross-validation: 0.0449. The file is `submission_package/logs/sweep_outputs/run_submission/submission.csv`.
 
 ## Setup
 
@@ -26,7 +26,7 @@ data/test_bulk.csv  data/bulk_metadata.csv  data/sample_submission.csv
 python sweeps/run_submission.py   # writes logs/sweep_outputs/run_submission/submission.csv
 ```
 
-The output is identical, byte for byte, to the selected Kaggle submission. It needs a CUDA GPU and takes about 6 hours on an RTX 5060 Laptop GPU, most of it for the 15 scANVI seeds. Finished models are cached in `logs/experiments/`, so an interrupted run resumes; start with an empty `logs/` folder to run from scratch.
+The outputs were generated in about 6 hours on an RTX 5060 Laptop GPU. Finished models are cached in `logs/experiments/`, so an interrupted run resumes. Start with an empty `logs/` folder to run from scratch.
 
 Seeds are fixed and deterministic GPU kernels are enforced. The logistic regressions depend on the number of BLAS threads, so the script uses 20, as on the machine that made the submission.
 
