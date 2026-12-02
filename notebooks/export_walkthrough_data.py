@@ -4,16 +4,24 @@ The sweeps write their results to logs/, which is not part of the repository.
 This script copies the summaries, per-fold scores, confusion matrices and
 diagnostics the walkthrough needs, so that the notebook runs from the
 repository alone. Only aggregates are exported, no competition data.
+
+models.csv lists one row per model variant of the sweeps: a sweep that only
+changes a setting (a weight, a gene count, a temperature) gives the variant's
+best setting and, if it differs, the submitted one. Screens on one to three
+scANVI seeds are left out, because their scores are not comparable with those
+of the full pipeline, and so are re-scorings and choices among trained models
+that were not submitted.
 """
 
 import json
+import re
 import shutil
 
 import numpy as np
 import pandas as pd
 
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
-from codebase.paths import METRICS_DIR, PREDICTION_CACHE_DIR, REPO_ROOT, SWEEP_OUTPUT_DIR
+from codebase.paths import LOGS_DIR, METRICS_DIR, REPO_ROOT, SWEEP_OUTPUT_DIR
 
 OUT = REPO_ROOT / "notebooks" / "walkthrough_data"
 SWEEPS = [
@@ -24,10 +32,9 @@ SWEEPS = [
     "2026_11_20_scanvi_seeds",
     "2026_11_20_signature_sharpness",
     "2026_11_20_group_specialist",
-    "2026_11_21_scanvi_test_pool",
-    "2026_11_21_simulated_residual",
-    "2026_11_21_scanvi_15_seeds",
-    "2026_11_23_specialist_genes",
+    "2026_11_27_bulk_members",
+    "2026_12_01_booster_tnk",
+    "2026_12_01_averaged_tnk_expert",
 ]
 # nested configurations that are spelled out in the label and other columns already
 NESTED_COLUMNS = ["logreg", "scanvi", "bulk", "simulation", "correction"]
@@ -35,15 +42,246 @@ FOLD_COLUMNS = ["S", "cell_term", "bulk_term", "accuracy", "macro_f1"]
 CONFUSIONS = {
     "baseline": "2026_11_20_logreg_prior_baseline/hvg2000_C1.0_std1_emnone",
     "scanvi_blend": "2026_11_20_scanvi_ensemble/scanvi_hvg2000_lat30_w0.6",
-    "submitted": "2026_11_21_scanvi_15_seeds/seeds15_w0.8_beta0.25",
 }
-COMPARISONS = {
-    "acceptance_test_pool.json": "2026_11_21_scanvi_test_pool/pool_comparison.json",
-    "acceptance_simulated_residual.json": "2026_11_21_simulated_residual/comparison.json",
-    "acceptance_15_seeds.json": "2026_11_21_scanvi_15_seeds/comparison.json",
-    "protocol_comparison.json": "2026_11_21_final_fit_protocols/protocol_comparison.json",
-    "acceptance_specialist_genes.json": "2026_11_23_specialist_genes/comparison.json",
+SELECTED_CELLS = SWEEP_OUTPUT_DIR / "2026_12_01_averaged_tnk_expert" / "bagged_w0.5_cells.npz"
+SELECTED_BULK = SWEEP_OUTPUT_DIR / "2026_11_27_bulk_members" / "wcls+trim0.3+learner_x3"
+SELECTED_FILE = LOGS_DIR / "submission9.csv"
+TNK_STAGES = {
+    "bulk ensemble (4)": SWEEP_OUTPUT_DIR / "2026_12_01_booster_tnk" / "base_cells.npz",
+    "booster T/NK split (6)": SWEEP_OUTPUT_DIR
+    / "2026_12_01_booster_tnk"
+    / "booster_split_cells.npz",
+    "averaged expert, 50 % (9)": SELECTED_CELLS,
 }
+
+# (sweep, label): (submission number, public Kaggle score)
+SUBMISSIONS = {
+    ("2026_11_21_scanvi_15_seeds", "seeds15_w0.8_beta0.25"): (1, 0.05274),
+    ("2026_11_24_arches_15_seeds", "current_best"): (2, 0.05354),
+    ("2026_11_24_arches_15_seeds", "arches_w0.9_beta0.4"): (3, 0.05556),
+    ("2026_11_27_bulk_members", "wcls+trim0.3+learner_x3"): (4, 0.05176),
+    ("2026_12_01_pericyte_rule", "replace_q0.9"): (5, 0.05199),
+    ("2026_12_01_booster_tnk", "tnk_split_share1.0"): (6, 0.04941),
+    ("2026_12_01_tnk_relative_expert", "relative_tree_w0.3"): (7, 0.04578),
+    ("2026_12_01_lineage_specialists", "combined_tnk_myo0.3_fib_myo0.5_tnk_b0.3"): (8, 0.04585),
+    ("2026_12_01_averaged_tnk_expert", "bagged_w0.5"): (9, 0.04457),
+}
+
+STRESS = {
+    "none": "stress genes kept",
+    "zstress": "z-scored stress feature",
+    "drop-curated": "curated stress genes dropped",
+    "drop-oflanagan2019": "O'Flanagan 2019 stress genes dropped",
+}
+TNK_REFERENCES = {
+    "absolute": "values only",
+    "ranks_only": "ranks only",
+    "depth": "ranks within library-size quartiles",
+    "balance": "ranks at both ends of a module axis",
+    "two_anchors": "both rank references",
+    "brier_tree": "trees fit to the Brier score",
+    "brier_tree_patient_balanced": "trees fit to the Brier score, patients weighted equally",
+}
+BULK_MEMBERS = {
+    "wcls": "W-CLS",
+    "trim0.3": "trimmed-bias W-CLS",
+    "learner_x3": "pseudobulk networks",
+}
+BULK_NOISE = {
+    "bias_median_polish": "gene bias with bulk offsets (median polish)",
+    "bias_poisson": "gene bias with bulk offsets (Poisson)",
+    "gls_bulk": "correlated residuals of the training bulks",
+    "gls_sample": "correlated residuals of the training samples",
+    "within_type": "correlated noise within cell types",
+}
+
+
+def variant(sweep: str, label: str) -> str | None:
+    """The model variant a configuration belongs to, or None if it is not listed in models.csv."""
+    if sweep == "2026_11_20_logreg_prior_baseline":
+        return "logistic regression; bulk = mean predicted cell distribution"
+    if sweep == "2026_11_20_wcls_deconvolution":
+        return "logistic regression + W-CLS deconvolution"
+    if sweep == "2026_11_20_scanvi_ensemble" and label.startswith("scanvi"):
+        return "scANVI alone (1 seed)" if label.endswith("_w1.0") else "scANVI + LR blend (1 seed)"
+    if sweep == "2026_11_20_blend_smoothing":
+        return "scANVI + LR blend with kNN smoothing (1 seed)"
+    if sweep == "2026_11_20_scanvi_seeds":
+        return "scANVI seed average + LR blend"
+    if sweep == "2026_11_20_signature_sharpness" and label != "blend_sigT1_lam0":
+        source = {"blend": "blend", "logreg": "LR", "scanvi": "scANVI"}[label.split("_")[0]]
+        return f"sharpened signature weights ({source} cells, 1 seed)"
+    if sweep == "2026_11_20_group_specialist" and label != "base":
+        group = "T, NK, Myo and Fibroblasts" if label.startswith("lymfib") else "T, NK, Myo"
+        modules = " with module scores" if "_mod1_" in label else ""
+        return f"+ group specialist ({group}){modules}, 5 seeds"
+    if sweep == "2026_11_21_scanvi_15_seeds" and label.startswith("seeds15"):
+        return "15 scANVI seeds + LR + group specialist (s1)"
+    if sweep == "2026_11_23_celltypist_features" and not label.startswith("ct-none_w0_cytofeat0"):
+        member = not label.startswith("ct-none")
+        features = label.endswith("cytofeat1")
+        if member and features:
+            return "CellTypist scores as blend member and cytotoxic-specialist features"
+        return (
+            "CellTypist scores as blend member"
+            if member
+            else "CellTypist features for the cytotoxic specialist"
+        )
+    if sweep == "2026_11_23_cytotoxic_specialist" and label != "current_best":
+        position, gate = label.split("_")[:2]
+        place = (
+            "after the group specialist"
+            if position == "after"
+            else "in place of the group specialist"
+        )
+        return f"cytotoxic NK vs T specialist {place}, {gate} CD3 gate"
+    if sweep == "2026_11_23_specialist_genes":
+        genes = {"gall": "all genes", "ghvg": "2000 HVGs"}.get(
+            label.split("_")[0], "Wilcoxon genes"
+        )
+        return f"group specialist on {genes}, C and β re-tuned (15 seeds)"
+    if sweep == "2026_11_23_stress_free_specialists":
+        group = label.split("_")[0].removeprefix("group-")
+        return f"specialists with {STRESS[group]} in the group specialist"
+    if sweep == "2026_11_24_arches_15_seeds":
+        if label == "current_best":
+            return "development pipeline s2 (stress feature, cytotoxic specialist)"
+        if label.startswith("arches") and not label.endswith("p7ref"):
+            return "scArches architecture, 15 seeds"
+    if sweep == "2026_11_24_target_adaptation" and label != "reference":
+        if label.startswith("pseudo"):
+            return "per-patient pseudo-label refit of the LR"
+        part = {
+            "shift": "LR",
+            "shift_all": "LR and specialists",
+            "shift_specialists": "specialists",
+        }
+        target = part[re.sub(r"_gamma[\d.]+$", "", label)]
+        return f"composition-unexplained shift removed ({target})"
+    if sweep == "2026_11_25_patient_bagging" and label.startswith("bag") and "p7ref" not in label:
+        part = {"logreg": "LR", "specialists": "specialists", "all": "LR and specialists"}
+        return f"training-patient bagging of the {part[label.split('_')[1]]}"
+    if sweep == "2026_11_27_bulk_members" and label != "wcls":
+        members = [BULK_MEMBERS[m] for m in label.split("+")]
+        return "bulk: " + (" + ".join(members) if len(members) > 1 else f"{members[0]} alone")
+    if sweep == "2026_12_01_pericyte_rule" and label != "s1":
+        mode = (
+            "within the stromal mass"
+            if label.startswith("within")
+            else "in place of the distribution"
+        )
+        return f"fixed Myofibroblast share for pericyte-like cells, {mode}"
+    if sweep == "2026_12_01_booster_tnk":
+        if label.startswith("blend_share") and label != "blend_share0.0":
+            return "gene booster in place of the LR in the whole blend"
+        if label.startswith("tnk_split") and label != "tnk_split_share0.0":
+            return "booster T/NK split"
+    if sweep == "2026_12_01_tnk_marker_booster" and label != "marker_tree_w0.0":
+        return "+ T vs NK tree expert on marker genes"
+    if sweep == "2026_12_01_bulk_noise_models" and label not in ("wcls", "ensemble"):
+        model = re.sub(r"_(\d+\.\d+|nested)", "", label)
+        for suffix, text in (
+            ("_in_ensemble", " in place of W-CLS"),
+            ("_mean_with_ensemble", ", mean with the ensemble"),
+        ):
+            if model.endswith(suffix):
+                return f"bulk: {BULK_NOISE[model.removesuffix(suffix)]}{text}"
+        return f"bulk: {BULK_NOISE[model]} alone"
+    if sweep == "2026_12_01_tnk_relative_expert" or (
+        sweep == "2026_12_01_averaged_tnk_expert"
+        and label.startswith("tree_")
+        and "logreg" not in label
+    ):
+        name = label.rsplit("_", 1)[0]
+        if label in ("tree_w0.0",):
+            return None
+        tree = {"relative_tree": "tree", "tree": "tree", "boundary_tree": "boundary-weighted tree"}
+        if name == "relative_kernel":
+            return "+ relative T/NK expert: kernel logistic regression"
+        return f"+ relative T/NK expert: {tree[name]}"
+    if sweep == "2026_12_01_averaged_tnk_expert" and label != "bagged_w0.0":
+        if label.startswith("bagged"):
+            return "+ relative T/NK expert averaged over left-out patients"
+        return "+ relative T/NK expert: tree and logistic regression"
+    if sweep == "2026_12_01_tnk_references":
+        if label.startswith("shrinkage"):
+            return "+ relative T/NK expert with fitted mixing weights"
+        name = re.sub(r"_(added|instead).*", "", label)
+        return f"+ relative T/NK expert: {TNK_REFERENCES[name]}"
+    if sweep == "2026_12_01_lineage_specialists":
+        if label.startswith("axis_"):
+            pair = re.sub(r"_(w[\d.]+|held_out_weight)$", "", label.removeprefix("axis_"))
+            return f"+ specialist for {pair.replace('_vs_', ' vs ').replace('_cells', '').replace('_', ' ')}"
+        if label.startswith("coarse"):
+            return "+ coarse lineage expert"
+        if label.startswith("split_myo"):
+            return "+ lineage expert with two Myofibroblast states"
+        if label != "combined_none":
+            return "+ pairwise lineage specialists combined"
+    if sweep == "2026_12_01_bulk_update":
+        part = "full" if label.startswith("full") else "conditional"
+        return f"bulk rows updated from the relative-expert cells ({part})"
+    return None
+
+
+def scores(sweep: str) -> pd.DataFrame:
+    """Pooled scores and fold mean and SD of S of every configuration of a sweep."""
+    rows = []
+    for path in sorted((METRICS_DIR / sweep).glob("*.json")):
+        payload = json.loads(path.read_text())
+        if "S_pooled" not in payload.get("metrics", {}):
+            continue
+        folds = pd.read_csv(path.with_name(f"{path.stem}_folds.csv"), index_col=0)
+        rows.append(
+            {
+                "sweep": sweep,
+                "label": payload["label"],
+                **{
+                    key: payload["metrics"][key]
+                    for key in ("S_pooled", "cell_term_pooled", "bulk_term_pooled")
+                },
+                "S_mean": folds["S"].mean(),
+                "S_std": folds["S"].std(ddof=0),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def export_models() -> None:
+    sweeps = sorted(
+        {sweep for sweep, _ in SUBMISSIONS}
+        | {
+            "2026_11_20_logreg_prior_baseline",
+            "2026_11_20_wcls_deconvolution",
+            "2026_11_20_scanvi_ensemble",
+            "2026_11_20_blend_smoothing",
+            "2026_11_20_scanvi_seeds",
+            "2026_11_20_signature_sharpness",
+            "2026_11_20_group_specialist",
+            "2026_11_23_celltypist_features",
+            "2026_11_23_cytotoxic_specialist",
+            "2026_11_23_specialist_genes",
+            "2026_11_23_stress_free_specialists",
+            "2026_11_24_target_adaptation",
+            "2026_11_25_patient_bagging",
+            "2026_12_01_tnk_marker_booster",
+            "2026_12_01_bulk_noise_models",
+            "2026_12_01_tnk_references",
+            "2026_12_01_bulk_update",
+        }
+    )
+    table = pd.concat([scores(sweep) for sweep in sweeps], ignore_index=True)
+    table["model"] = [variant(s, label) for s, label in zip(table["sweep"], table["label"])]
+    table = table.dropna(subset=["model"])
+    submitted = pd.Series(SUBMISSIONS)
+    keys = list(zip(table["sweep"], table["label"]))
+    table["submission"] = [submitted[k][0] if k in submitted else np.nan for k in keys]
+    table["kaggle"] = [submitted[k][1] if k in submitted else np.nan for k in keys]
+    best = table.loc[table.groupby("model")["S_pooled"].idxmin()]
+    rows = pd.concat([best, table.dropna(subset=["submission"])]).drop_duplicates(
+        ["sweep", "label"]
+    )
+    rows.sort_values("S_pooled").to_csv(OUT / "models.csv", index=False)
 
 
 def export_sweeps() -> None:
@@ -60,57 +298,57 @@ def export_sweeps() -> None:
         pd.concat(folds).to_csv(OUT / "folds" / f"{sweep}.csv", index=False)
 
 
-def export_seed_accuracies(sc) -> None:
-    """Raw accuracy of every cached scANVI seed of the submitted configuration, per fold."""
-    labels, fold_of = sc.labels(), sc.patients  # one leave-one-patient-out fold per patient
+def selected_cells(path, sc) -> np.ndarray:
+    with np.load(path) as stored:
+        if not (stored["obs_names"] == np.asarray(sc.adata.obs_names)).all():
+            raise ValueError(f"{path} is not in the order of the training cells")
+        return stored["probs"]
+
+
+def export_tnk_errors(sc) -> None:
+    """Brier score of the true T and NK cells, out of fold, before and after the T/NK steps."""
+    labels = sc.labels()
     rows = []
-    for entry in sorted((PREDICTION_CACHE_DIR / "scanvi").iterdir()):
-        config = json.loads((entry / "config.json").read_text())["config"]
-        if (config["n_hvg"], config["n_latent"]) != (2000, 30):
-            continue
-        with np.load(entry / "oof.npz") as stored:
-            correct = stored["probs"].argmax(axis=1) == labels
-        for fold in sorted(set(fold_of)):
-            rows.append(
-                {
-                    "seed": config["seed"],
-                    "unlabelled_pool": config["unlabelled_pool"],
-                    "fold": fold,
-                    "accuracy": correct[fold_of == fold].mean(),
-                }
-            )
-    pd.DataFrame(rows).sort_values(["unlabelled_pool", "seed", "fold"]).to_csv(
-        OUT / "scanvi_seed_accuracy.csv", index=False
-    )
+    for stage, path in TNK_STAGES.items():
+        probs = selected_cells(path, sc)
+        brier = ((probs - np.eye(len(CELL_TYPES))[labels]) ** 2).sum(axis=1)
+        called = probs.argmax(axis=1)
+        row = {"stage": stage}
+        for name, other in (("T_cells", "NK_cells"), ("NK_cells", "T_cells")):
+            true = labels == CELL_TYPES.index(name)
+            row[f"Brier sum, {name}"] = brier[true].sum()
+            row[f"{name} called {other}"] = int((called[true] == CELL_TYPES.index(other)).sum())
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(OUT / "tnk_errors.csv", index=False)
 
 
-def export_compositions(sc, test_sc) -> None:
+def export_selected(sc, test_sc) -> None:
+    """Compositions, confusion matrix and bulk errors of the selected submission."""
     train = pd.crosstab(sc.samples, sc.adata.obs["cell_type"].astype(str).to_numpy())
     train = train.reindex(columns=CELL_TYPES, fill_value=0)
     train.insert(0, "patient", pd.Series(sc.patients, index=sc.samples).groupby(level=0).first())
     train.rename_axis("sample").to_csv(OUT / "train_cell_counts.csv")
 
-    with np.load(SWEEP_OUTPUT_DIR / CONFUSIONS["submitted"] / "oof_cells.npz") as stored:
-        oof = pd.DataFrame(stored["probs"], columns=CELL_TYPES).groupby(sc.samples).mean()
+    probs = selected_cells(SELECTED_CELLS, sc)
+    oof = pd.DataFrame(probs, columns=CELL_TYPES).groupby(sc.samples).mean()
     oof.rename_axis("sample").to_csv(OUT / "train_predicted_composition.csv")
+    truth = pd.Categorical.from_codes(sc.labels(), CELL_TYPES)
+    called = pd.Categorical.from_codes(probs.argmax(axis=1), CELL_TYPES)
+    pd.crosstab(truth, called, dropna=False).rename_axis(None).rename_axis(None, axis=1).to_csv(
+        OUT / "confusion" / "selected.csv"
+    )
 
-    submitted = "2026_11_21_final_fit_protocols/seeds15_w0.8_beta0.25_per_patient"
-    with np.load(SWEEP_OUTPUT_DIR / submitted / "test_cells.npz") as stored:
-        probs = stored["probs"]
-    composition = pd.DataFrame(probs, columns=CELL_TYPES).groupby(test_sc.samples).mean()
+    submission = pd.read_csv(SELECTED_FILE).set_index("id")
+    cells = submission.loc[test_sc.adata.obs_names, CELL_TYPES]
+    composition = cells.groupby(test_sc.samples).mean()
     composition.insert(0, "n_cells", pd.Series(test_sc.samples).value_counts())
     composition.rename_axis("sample").to_csv(OUT / "test_predicted_composition.csv")
 
-
-def export_bulk_errors(sc) -> None:
-    """Squared error per training bulk and cell type of the submitted pipeline, out of fold."""
     bulk = load_bulk("train")
-    predicted = pd.read_csv(
-        SWEEP_OUTPUT_DIR / CONFUSIONS["submitted"] / "oof_bulk.csv", index_col=0
-    )
+    predicted = pd.read_csv(SELECTED_BULK / "oof_bulk.csv", index_col=0)
     errors = (predicted[CELL_TYPES] - bulk.proportions.loc[predicted.index]) ** 2
     errors.insert(0, "sample", bulk.metadata.loc[errors.index, "sample"])
-    errors.rename_axis("bulk").to_csv(OUT / "submitted_bulk_squared_errors.csv")
+    errors.rename_axis("bulk").to_csv(OUT / "selected_bulk_squared_errors.csv")
 
 
 def main() -> None:
@@ -120,15 +358,13 @@ def main() -> None:
     (OUT / "confusion").mkdir()
 
     export_sweeps()
+    export_models()
     for name, run in CONFUSIONS.items():
         shutil.copy(SWEEP_OUTPUT_DIR / run / "confusion.csv", OUT / "confusion" / f"{name}.csv")
-    for name, source in COMPARISONS.items():
-        shutil.copy(SWEEP_OUTPUT_DIR / source, OUT / name)
 
     sc, test_sc = load_single_cell("train"), load_single_cell("test")
-    export_seed_accuracies(sc)
-    export_compositions(sc, test_sc)
-    export_bulk_errors(sc)
+    export_tnk_errors(sc)
+    export_selected(sc, test_sc)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+stage,"Brier sum, T_cells",T_cells called NK_cells,"Brier sum, NK_cells",NK_cells called T_cells
+bulk ensemble (4),384.23053529083904,163,368.08791428511313,243
+booster T/NK split (6),365.2601969528258,158,363.9203292341506,239
+"averaged expert, 50 % (9)",352.7911637050952,136,345.01616269920197,246
