@@ -12,14 +12,14 @@
    specialist with a gene booster in place of the logistic regression, then
    mixed 50 / 50 with a T/NK expert averaged over left-out patients. The T + NK
    probability of each cell, the other types and the bulk rows stay as they are.
-   The two steps start from the CSV file of the step before, as when the
-   selected file was made, so that the output is identical to it.
+   The two steps of 3. start from the CSV file of the step before.
 
 Every temperature is fit on leave-one-patient-out predictions of the training
-cells. The README explains how the settings were chosen.
+cells.
 
 Output: logs/sweep_outputs/run_submission/submission.csv, with the files of
-the first two steps next to it.
+the steps before it (test_bulk.csv, base_submission.csv, booster_submission.csv)
+next to it.
 """
 
 import json
@@ -66,7 +66,7 @@ from codebase.models.deconvolution.learner import LearnerConfig
 
 # The lbfgs fits of the logistic regressions depend on the BLAS thread count: with 8
 # instead of 20 threads the test probabilities differ. The submission
-# was made with 20, the core count of the machine in the README.
+# was made with 20, the core count of the machine.
 BLAS_THREADS = 20
 
 
@@ -164,7 +164,7 @@ def tnk_expert_split(
         sc,
         leave_one_patient_out(sc),
         seed,
-        log=lambda _: None,  # the accuracy over all nine types says nothing about this model
+        log=lambda _: None,
     ).probs
     is_tnk = np.isin(labels, TNK)
     temperatures["tnk_expert"] = fit_tnk_temperature(

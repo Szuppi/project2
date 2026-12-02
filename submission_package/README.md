@@ -1,6 +1,6 @@
 # ML4G Project 2: cell-type annotation and bulk deconvolution
 
-Selected Kaggle submission: public score **0.04457**. The same cell model with the bulk ensemble scores 0.0449 in local leave-one-patient-out cross-validation.
+Selected Kaggle submission: public score **0.04457**; local leave-one-patient-out cross-validation: 0.0449.
 
 ## Setup
 
@@ -29,3 +29,5 @@ python sweeps/run_submission.py   # writes logs/sweep_outputs/run_submission/sub
 The output is identical, byte for byte, to the selected Kaggle submission. It needs a CUDA GPU and takes about 6 hours on an RTX 5060 Laptop GPU, most of it for the 15 scANVI seeds. Finished models are cached in `logs/experiments/`, so an interrupted run resumes; start with an empty `logs/` folder to run from scratch.
 
 Seeds are fixed and deterministic GPU kernels are enforced. The logistic regressions depend on the number of BLAS threads, so the script uses 20, as on the machine that made the submission.
+
+No pretrained models or external annotations are used. The T/NK expert uses small hand-written gene lists in `codebase/features/modules.py` (five gene modules: the dissociation stress response after [van den Brink et al., 2017](https://doi.org/10.1038/nmeth.4437), and canonical cytotoxic, T-cell, NK-receptor and stromal genes) and in `codebase/models/annotation/tnk_expert.py` (canonical T and NK marker genes).
