@@ -32,8 +32,6 @@ from codebase.features.signature import (
     signature_matrix,
 )
 
-WEIGHTINGS = ("none", "poisson", "inverse_variance")
-
 
 @dataclass
 class WCLSConfig:
@@ -169,8 +167,3 @@ class SignatureDeconvolver:
             weights = gene_weights(config.weighting, expected / expected.sum(), residual_var[genes])
             rows[bulk_id] = deconvolve(y_genes, signature_genes, prior, config.lam, weights)
         return pd.DataFrame.from_dict(rows, orient="index", columns=CELL_TYPES)
-
-    def condition_number(self, n_markers: int | None, fold_change: float | None) -> float:
-        """Condition number of the column-normalised pooled signature on the selected genes."""
-        signature = self.pooled_signature_[self.selected_genes(n_markers, fold_change)]
-        return float(np.linalg.cond(signature / signature.sum(axis=0)))

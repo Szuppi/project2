@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from codebase.features.io import BulkData, SingleCellData
+from codebase.features.io import SingleCellData
 
 
 @dataclass(frozen=True)
@@ -18,14 +18,6 @@ class Fold:
 
     def val_cells(self, sc: SingleCellData) -> np.ndarray:
         return np.isin(sc.patients, self.val_patients)
-
-    def val_bulk_ids(self, bulk: BulkData) -> list[str]:
-        is_val = bulk.metadata["patient"].isin(self.val_patients)
-        return bulk.metadata.index[is_val].tolist()
-
-    def train_bulk_ids(self, bulk: BulkData) -> list[str]:
-        is_val = bulk.metadata["patient"].isin(self.val_patients)
-        return bulk.metadata.index[~is_val].tolist()
 
 
 def leave_one_patient_out(sc: SingleCellData) -> list[Fold]:

@@ -1,19 +1,12 @@
-"""Full-pipeline evaluation: cell probabilities -> bulk deconvolution -> competition score.
-
-Annotation sweeps use this to score cell models on both halves of S with the
-bulk model fixed to the best W-CLS configuration of
-2026_11_20_wcls_deconvolution, because the own-sample signature depends on
-the cell predictions.
-"""
+"""Bulk deconvolution from cell probabilities (W-CLS and its ensemble members), and the linear
+pool used to blend cell models."""
 
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
-from codebase.experiments.calibration import apply_temperature, fit_temperature
-from codebase.experiments.cross_validation import score_folds, summarise_folds
-from codebase.experiments.folds import Fold
+from codebase.experiments.calibration import apply_temperature
 from codebase.features.io import CELL_TYPES, BulkData, SingleCellData
 from codebase.models.deconvolution.learner import LearnerConfig, PseudobulkLearner
 from codebase.models.deconvolution.wcls import SignatureDeconvolver, WCLSConfig
@@ -72,29 +65,6 @@ def deconvolve_bulks(
     return sum(member.loc[ids] for member in members) / len(members)
 
 
-def deconvolve_out_of_fold(
-    sc: SingleCellData,
-    bulk: BulkData,
-    folds: list[Fold],
-    cells: np.ndarray,
-    config: BulkModelConfig,
-) -> pd.DataFrame:
-    predictions = []
-    for fold in folds:
-        val = fold.val_cells(sc)
-        predictions.append(
-            deconvolve_bulks(
-                sc.subset(~val),
-                bulk.subset(fold.train_bulk_ids(bulk)),
-                sc.subset(val),
-                cells[val],
-                bulk.subset(fold.val_bulk_ids(bulk)),
-                config,
-            )
-        )
-    return pd.concat(predictions)
-
-
 def deconvolve_test(
     sc: SingleCellData,
     bulk: BulkData,
@@ -107,30 +77,8 @@ def deconvolve_test(
     return prediction.loc[test_bulk.metadata.index]
 
 
-def score_pipeline(
-    sc: SingleCellData,
-    bulk: BulkData,
-    folds: list[Fold],
-    cells: np.ndarray,
-    config: BulkModelConfig | None = None,
-) -> tuple[dict[str, float], pd.DataFrame, pd.DataFrame]:
-    """Summary metrics, per-fold scores and bulk predictions for out-of-fold cell probabilities."""
-    bulk_pred = deconvolve_out_of_fold(sc, bulk, folds, cells, config or BulkModelConfig())
-    fold_scores = score_folds(cells, bulk_pred, sc, bulk, folds)
-    return summarise_folds(fold_scores), fold_scores, bulk_pred
-
-
 def blend(probabilities: list[np.ndarray], weights: list[float]) -> np.ndarray:
     """Convex combination (linear pool) of probability matrices."""
     weights = np.asarray(weights, dtype=float)
     weights = weights / weights.sum()
     return sum(w * p for w, p in zip(weights, probabilities))
-
-
-def calibrated_blend(
-    probabilities: list[np.ndarray], weights: list[float], labels: np.ndarray
-) -> tuple[np.ndarray, float]:
-    """Blend, then refit a temperature, since a linear pool is less confident than its parts."""
-    blended = blend(probabilities, weights)
-    temperature = fit_temperature(blended, labels)
-    return apply_temperature(blended, temperature), temperature

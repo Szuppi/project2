@@ -20,11 +20,9 @@ same recipe:
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 
 from codebase.features.io import CELL_TYPES, BulkData, SingleCellData
 
-_MIN_CONCENTRATION = 1e-3  # keeps the Dirichlet defined for rare but present types
 _MAX_DISPERSION = 10.0
 
 
@@ -93,46 +91,3 @@ class PseudobulkSimulator:
         self.dispersion_ = negative_binomial_dispersion(bulk, bulk_ids, signatures, bias)
         self.bias_ = bias
         return self
-
-    def simulate(self, sc: SingleCellData, sample: str, sample_index: int) -> BulkData:
-        """`n_per_sample` pseudobulks of one labelled sample; the seed depends on `sample_index`."""
-        rng = np.random.default_rng([self.config.seed, sample_index])
-        mask = sc.samples == sample
-        counts = sc.adata.X[mask].T.tocsr()  # genes x cells
-        labels = sc.labels()[mask]
-        cells_of_type = [np.flatnonzero(labels == t) for t in range(len(CELL_TYPES))]
-        composition = np.array([len(c) for c in cells_of_type]) / mask.sum()
-        present = composition > 0
-
-        n_cells = mask.sum()
-        profiles, proportions = [], []
-        for _ in range(self.config.n_per_sample):
-            concentration = self.alpha_ * np.maximum(composition[present], _MIN_CONCENTRATION)
-            p = np.zeros(len(CELL_TYPES))
-            p[present] = rng.dirichlet(concentration)
-            n = rng.integers(self.cell_counts_.min(), self.cell_counts_.max() + 1)
-            type_counts = rng.multinomial(n, p)
-            drawn = np.zeros(n_cells)
-            for t, k in enumerate(type_counts):
-                if k > 0:
-                    np.add.at(drawn, rng.choice(cells_of_type[t], size=k), 1.0)
-            expected = (counts @ drawn) * self.bias_
-            depth = rng.uniform(self.depths_.min(), self.depths_.max())
-            mean = expected / expected.sum() * depth
-            profiles.append(self._sample_reads(rng, mean))
-            proportions.append(type_counts / n)
-
-        ids = [f"{sample}_sim{i}" for i in range(self.config.n_per_sample)]
-        counts_frame = pd.DataFrame(
-            np.column_stack(profiles), index=sc.adata.var_names, columns=ids
-        )
-        metadata = pd.DataFrame({"sample": sample}, index=ids)
-        props = pd.DataFrame(proportions, index=ids, columns=CELL_TYPES)
-        return BulkData(counts_frame, metadata, props)
-
-    def _sample_reads(self, rng: np.random.Generator, mean: np.ndarray) -> np.ndarray:
-        phi = self.dispersion_
-        rate = mean.copy()
-        noisy = phi > 0
-        rate[noisy] = rng.gamma(1.0 / phi[noisy], mean[noisy] * phi[noisy])
-        return rng.poisson(rate).astype(float)

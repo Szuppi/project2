@@ -9,4 +9,3 @@ LOGS_DIR = Path(os.environ.get("ML4G_LOGS_DIR", REPO_ROOT / "logs"))
 FEATURE_CACHE_DIR = LOGS_DIR / "experiments" / "feature_cache"
 PREDICTION_CACHE_DIR = LOGS_DIR / "experiments" / "prediction_cache"
 SWEEP_OUTPUT_DIR = LOGS_DIR / "sweep_outputs"
-METRICS_DIR = LOGS_DIR / "metrics_scores"

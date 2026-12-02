@@ -22,10 +22,8 @@ from codebase.experiments.calibration import apply_temperature, fit_temperature
 from codebase.experiments.cross_validation import (
     OutOfFold,
     calibrate_out_of_fold,
-    class_frequencies,
     fit_and_predict,
     out_of_fold_predictions,
-    postprocess_cells,
 )
 from codebase.experiments.folds import Fold
 from codebase.experiments.pipeline import blend
@@ -61,7 +59,7 @@ def blend_components_out_of_fold(
 ) -> tuple[dict[str, np.ndarray], dict]:
     """Temperature-scaled out-of-fold probabilities of scANVI and logreg, and their temperatures."""
     logreg_cells, logreg_t = calibrate_out_of_fold(
-        _oof("logreg", LogRegAnnotator, config.logreg, sc, folds, log), sc, "none"
+        _oof("logreg", LogRegAnnotator, config.logreg, sc, folds, log), sc
     )
     seed_oofs = [
         _oof("scanvi", ScanviAnnotator, c, sc, folds, log) for c in _scanvi_seed_configs(config)
@@ -69,7 +67,7 @@ def blend_components_out_of_fold(
     averaged = OutOfFold(
         np.mean([o.probs for o in seed_oofs], axis=0), seed_oofs[0].fold, seed_oofs[0].train_priors
     )
-    scanvi_cells, scanvi_t = calibrate_out_of_fold(averaged, sc, "none")
+    scanvi_cells, scanvi_t = calibrate_out_of_fold(averaged, sc)
     components = {"scanvi": scanvi_cells, "logreg": logreg_cells}
     return components, {"logreg": logreg_t, "scanvi": scanvi_t}
 
@@ -109,13 +107,10 @@ def blend_test(
     per_patient: bool = False,
 ) -> np.ndarray:
     """Refit the blend's models on all training cells and predict the test cells."""
-    train_prior = class_frequencies(sc.labels())
     _, raw = fit_and_predict(
         partial(LogRegAnnotator, config.logreg), sc, test_sc, config.logreg.seed
     )
-    logreg_cells = postprocess_cells(
-        raw, test_sc.samples, temperatures["logreg"], train_prior, "none"
-    )
+    logreg_cells = apply_temperature(raw, temperatures["logreg"])
 
     scanvi_cells = scanvi_test(config, sc, test_sc, temperatures["scanvi"], per_patient)
     weights = [config.scanvi_weight, 1 - config.scanvi_weight]
