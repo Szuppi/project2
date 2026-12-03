@@ -5,6 +5,8 @@
 #     text_representation:
 #       extension: .py
 #       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.7
 #   kernelspec:
 #     display_name: ml4g_project2
 #     language: python
@@ -14,45 +16,45 @@
 # %% [markdown]
 # # ML4G Project 2: from a logistic-regression baseline to the submitted pipeline
 #
-# This notebook walks through the project in the order the work was done: what we tried, the
+# This notebook walks through the project in the order the work was done. The notebook demonstrates what we tried, the
 # result of every experiment, and why each configuration was kept or dropped. It only reads saved
-# results. Every number below comes from a script in `sweeps/` (a *sweep*: a script that scores
-# a grid of configurations of one method) and was copied from `logs/` into
+# results. Every number below comes from a script in `sweeps/` and was copied from `logs/` into
 # `notebooks/walkthrough_data/` by `notebooks/export_walkthrough_data.py`.
 #
 # **The task.** Two predictions are scored together:
 #
 # - **cell-type annotation** (WP 2.1): a probability distribution over 9 cell types for each of
-#   the 12,264 test cells (single-cell RNA-seq: one gene-count vector per cell);
+#   the 12,264 test cells;
 # - **bulk deconvolution** (WP 2.2): the cell-type proportions of each of the 20 test bulk
-#   RNA-seq samples (bulk RNA-seq: one gene-count vector for a whole piece of tissue, i.e. the
-#   summed expression of all its cells). Each bulk comes from a tissue sample whose single cells
-#   are also in the test set.
+#   RNA-seq samples
+#
+# Each bulk comes from a tissue sample whose single cells are also in the test set. This is an important detail that we will use in our pipeline.
 #
 # **The score.** Each predicted row (a cell, or a bulk) is compared with its true distribution
-# by the **Brier score**, the squared distance between the two probability vectors,
-# $B = \sum_k (p_k - y_k)^2$ (0 = perfect, 2 = maximally wrong). For a cell, $y$ is the one-hot
-# vector of its true label; for a bulk, $y$ is its true proportions. The mean Brier of each
-# block is divided by the mean Brier of a fixed *reference* prediction that uses no expression
-# data at all (the training class frequencies for every cell, the mean training proportions for
-# every bulk):
+# by the **Brier score**, computed as the squared distance between the true and predicted probability vectors for both tasks above. The overall score is then the mean of the normalized Brier scores for the 2 tasks scaled by reference predictors $R^\mathrm{cell}$ and $R^\mathrm{bulk}$ as described in the project handout:
 #
-# $$S = \tfrac12\,\bar B_\text{cell}/\bar B^0_\text{cell} + \tfrac12\,\bar B_\text{bulk}/\bar B^0_\text{bulk}.$$
+# $$S = \tfrac12\,\bar B_\text{cell}/R^\mathrm{cell} + \tfrac12\,\bar B_\text{bulk}/R^\mathrm{bulk}.$$
 #
-# S = 1 is as good as the reference and 0 is perfect; lower is better. The course baseline on
-# Kaggle is 0.301. We call the two halves the **cell term** and the **bulk term**.
+# Lower is better; S = 1 is as good as the reference and 0 is perfect. The course baseline on
+# Kaggle is 0.301, which is what our estimator needs to outperform.
 #
-# **How to read the tables.** Every experiment below is shown the same way:
+# In our analysis, we separate the two terms of the evaluation scores $\bar{B}^\mathrm{cell}$ and $\bar{B}^\mathrm{bulk}$ (to get a clearer signal on where the error comes from) and call these two halves the **cell term** and the **bulk term**, respectively.
 #
-# 1. a table of the best configurations, sorted by score. The **best row is green**; the row of
-#    the configuration we **chose is bold** and marked in the "chosen" column (when the two
-#    differ, the text explains why);
-# 2. where a sweep has several settings (*axes*), a second table gives, for every value of
-#    every axis, the best score any configuration with that value reaches, with the other axes
-#    free. It answers "does this setting matter?". Thick lines separate the axes.
+# **How to read the tables of sections 2–7.** Every sweep in these sections is shown the same way:
+#
+# 1. a table of its best configurations (the top 6 to 10, or one row per setting), sorted by the
+#    CV score of section 1. The **best row is green**; the row of the configuration we **chose is
+#    bold** and marked in the "chosen" column (when the two differ, the text explains why);
+#
+# In addition, where a sweep has several settings (i.e., *axes*),
+#
+# 2. a second table gives, for every value of every axis, the best score any configuration with that value reaches,
+#    with the other axes free. As such, it shows how much each setting matters. Thick lines separate the axes.
+#
+# Section 6 shows its sweep as one table of the CV bulk term instead. Sections 8–10 show the
+# effect of each step in plots, and section 11 summarises all models and the Kaggle submissions.
 
 # %%
-import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -235,20 +237,6 @@ def axis_table(frame, axes, score="S_pooled", caption="", missing=None):
     return shown.style.format(precision=4).set_table_styles(rules).set_caption(caption)
 
 
-def acceptance_table(comparisons: dict, names: dict) -> pd.DataFrame:
-    """The three acceptance tests (section 8) for each compared configuration."""
-    rows = {
-        names.get(label, label): {
-            "change in CV score": values["delta_S_pooled"],
-            "folds not worse (of 5)": values["folds_not_worse"],
-            "change in CV score without P2": values["delta_S_pooled_without_P2"],
-            "accepted": "yes" if values["accepted"] else "no",
-        }
-        for label, values in comparisons.items()
-    }
-    return pd.DataFrame(rows).T.rename_axis("configuration")
-
-
 def short(cell_type: str) -> str:
     return cell_type.replace("_cells", "").replace("_", " ")
 
@@ -282,10 +270,11 @@ PALETTE = [BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED, GREY]
 # %% [markdown]
 # ## 1. The data and how we validate
 #
-# The training data are 21,198 annotated cells from 6 tissue samples (s1–s4, s7, s8) of 5
-# patients (P1–P4 and P7; P7 contributes s7 and s8), and 12 bulk samples with known proportions
-# (two replicate bulks per tissue sample). The test data are 4 samples from 3 new patients
-# (s5, s6, and s9 + s10).
+# The training data for cell type annotation are 21,198 annotated cells from 6 tissue samples across 5 patients. Each tissue sample s$i$ is paired to a patient P$j$. In the training data, s$1-4$ are paired to P$1-4$, while s$7-8$ are paired to P$7$.
+#
+# For the bulk expression, 12 bulk samples with known proportions are provided.
+#
+# The test data are 4 samples from 3 new patients (s5:P5, s6:P6, and {s9 + s10}:P8).
 
 # %%
 train_counts = pd.read_csv(DATA / "train_cell_counts.csv", index_col="sample")
@@ -295,34 +284,76 @@ display(
     .rename(columns=short)
     .style.set_caption("Number of training cells of each type, per sample")
 )
-composition_plot(
-    true_composition, "Training samples differ strongly in composition", "fraction of cells"
-)
+composition_plot(true_composition, "Composition of Training Samples", "fraction of cells")
 
 # %% [markdown]
-# The samples differ strongly in composition (s3 is 34 % Fibroblasts, s2 is 18 % Mast cells),
-# and every test patient is new. We therefore validate by **leave-one-patient-out
-# cross-validation (CV)**: there are 5 *folds*, one per training patient. In each fold, the
-# models are fit on four patients and predict the fifth, the *held-out* patient. Every training
-# cell and bulk is thus predicted exactly once by a model that never saw its patient; these are
-# the **out-of-fold predictions**. Both tasks use the same folds, and the held-out patient's
-# predicted cells feed its own deconvolution, as they do at test time. A random split of cells
-# would put cells of the same patient on both sides and overestimate the score.
+# The samples are quite different in composition (s3 e.g., is 34 % Fibroblasts, while s2 is 18 % Mast cells),
+# and every test patient is a new patient. We therefore validate by **leave-one-patient-out
+# cross-validation (CV),** with 5 *folds*, one per training patient.
 #
-# A few exploratory checks before any modelling decided the architecture. Here a **signature**
-# is a genes × cell types matrix with the mean expression of each type, and deconvolution
-# writes a bulk as a non-negative combination of its columns:
+# In each fold, the models are fit on four patients and they then predict the fifth *held-out* patient.
+# Every training cell and bulk is thus predicted exactly once by a model that never saw its patient. We refer to these as **out-of-fold predictions**. Both tasks use the same folds, and the held-out patient's
+# predicted cells feed its own deconvolution, as they do at test time.
+# We chose this validation scheme as a random split of cells would put cells of the same patient on both sides and overestimate the score.
+#
+# The general architecture was determined by a few exploratory discoveries before any modelling work began:
 #
 # | Observation | Consequence |
 # |---|---|
-# | Every training bulk proportion is an exact fraction of a cell count (677–1101 cells) | bulks are mixtures of whole cells, so the signature must hold mean counts per cell |
-# | Single-cell and bulk counts of the same gene differ by a gene-specific factor (SD of the log-ratio ≈ 0.75, stable across samples) | learn a per-gene single-cell → bulk correction on the training bulks |
-# | Predicting each bulk by the true cell composition of its own single-cell sample gives Brier 0.018; deconvolving the bulk alone by non-negative least squares (NNLS) gives 0.131 | the cell annotation drives the deconvolution |
+# | Every training bulk proportion $p_b = [p_{b1}, p_{b2}, ..., p_{bi}, ... p_{b\mathrm{\#cell\_types}}]$ is an exact fraction of a cell count $N_b$ for the given bulk and a cell type number $n_{bi}$, i.e., $p_{bi} = \frac{n_{bi}}{N_b}$ and $N_b = \sum_{i=1}^{\mathrm{\#cell\_types}}n_{bi}$  | bulks are mixtures of whole cells, so the signature could hold mean counts per cell |
+# | Single-cell and bulk counts of the same gene differ by a gene-specific factor ($\sigma_{\mathrm{sd}}$ of the log-ratio ≈ 0.75, stable across samples) | learn a per-gene single-cell → bulk correction on the training bulks |
+# | Predicting each bulk by the true cell composition of its own single-cell sample gives Brier 0.018; deconvolving the bulk alone by non-negative least squares (NNLS) gives 0.131 | use cell annotation to drive the deconvolution |
 #
-# **The CV score.** We rank configurations by the competition score computed on the
-# out-of-fold predictions, which we call the **CV score** (`S_pooled` in the saved results):
+# Here a **signature** is a (#genes × #cell_types) matrix with the mean expression of every gene in each cell type. Using this signature matrix, deconvolution then writes a bulk sample as a linear combination of the columns of the signature matrix, with the regression coefficients restricted to non-negative numbers.
 #
-# $$\text{CV score} = \tfrac12\,\frac{\sum_\text{all held-out cells} B}{\sum_\text{all held-out cells} B^0} + \tfrac12\,\frac{\sum_\text{all held-out bulks} B}{\sum_\text{all held-out bulks} B^0}.$$
+# **Bulks are mixtures of whole cells.** We observed that in every training bulk, all nine true
+# proportions are exact fractions with one common denominator N, the smallest number of cells
+# that reproduces them (to within $10^{-13}$). In s1's first bulk, for example, T cells are
+# 0.475931… = 524/1101. Each bulk was therefore built from N whole cells, and each proportion
+# is "number of cells of that type / N":
+#
+# | bulk | s1 (1) | s1 (2) | s2 (1) | s2 (2) | s3 (1) | s3 (2) | s4 (1) | s4 (2) | s7 (1) | s7 (2) | s8 (1) | s8 (2) |
+# |---|---|---|---|---|---|---|---|---|---|---|---|---|
+# | N cells | 1101 | 884 | 760 | 809 | 677 | 750 | 962 | 787 | 735 | 959 | 1054 | 793 |
+#
+# The proportions that are scored are thus fractions of *cells*, not of RNA, and cell types
+# differ strongly in how much RNA a cell yields. In the training single-cell data, the median
+# total count per cell is about 2,800–2,900 for T, NK cells and Myofibroblasts, 4,000 for B cells
+# and 16,000 for Plasmablasts. A bulk made of 10 % Plasmablasts therefore gets far more than
+# 10 % of its RNA from them. If a gene's count for a given cell type in a bulk sample is the sum of gene counts over the cells of the bulk sample, then the expected value of the gene in the bulk is
+#
+# $$y_g \approx N \sum_k p_k\,\bar x_{gk},$$
+#
+# where $\bar x_{gk}$ is the mean *raw* count of gene g per cell of type k, $p_k$ is the proportion of cells in the bulk that belong to cell type $k$, and $N$ is the total number of cells in the bulk. The signature must
+# therefore hold mean raw counts per cell. A depth-normalised profile (e.g. CP10k, every cell
+# scaled to the same total) would erase the differences in RNA content, and the estimated
+# proportions would be biased towards the RNA-rich types. With mean counts, the estimated
+# $p$ is directly a fraction of cells (which is the scored quantity) since in this case the number of cells of type $k$, $n_k$ in a batch of $N$ cells is $n_k = N\cdot p_k$.
+#
+# **Gene-specific difference between sc and bulk samples.** For each training
+# bulk, we computed the gene counts it should have from its true cell type proportions $p_k$ and the single-cell
+# signature $S = [\bar{x}_{\cdot 1}|\bar{x}_{\cdot 2}|...|\bar{x}_{\cdot k}]$. Given $N$ cells in the bulk sample, the expected bulk count for gene $g$ is $\mathrm{count}_g = \sum_k^{\mathrm{\#cell\_types}}n_{k}\bar{x}_{gk} = N\sum_k^{\mathrm{\#cell\_types}}p_k\bar{x}_{gk}$. We then compared these with
+# the observed counts, gene by gene, as $\log(\text{observed} / \text{expected})$. The following observations were made:
+#
+# - the (scale) differences are noticeable: the standard deviation (SD) of the log-ratio across genes is $\approx$ 0.75, so a typical
+#   gene is off by a factor of about $e^{0.75} \approx 2$, up or down, even though the true
+#   single cell proportions were used;
+# - the scale differences are consistent: a gene that is three times too high in one bulk is about three times too
+#   high in every bulk, whatever the sample.
+#
+# The conclusion is that this is not noise but a systematic, per-gene measurement difference between single-cell and
+# bulk RNA-seq. The two protocols capture transcripts with different efficiencies: single-cell
+# methods count only one end of each transcript and lose short or weakly expressed genes, while
+# bulk counts depend on transcript length and library preparation. Because the factor depends on
+# the gene and not on the sample, it can be learned once on the 12 training bulks, whose
+# proportions are known, and reused for the test bulks. Section 3 does exactly that. Without it,
+# genes that are systematically off by a factor of two would pull the fit towards wrong
+# proportions.
+#
+# **Local validation score.** We rank configurations by the competition score computed on the
+# out-of-fold predictions, which we call the **CV score** (`S_pooled` in the saved .csv files):
+#
+# $$\text{CV score} = \tfrac12\,\frac{\sum_\text{all held-out cells} B^\mathrm{cell}}{\sum_\text{all held-out cells} R^\mathrm{cell}} + \tfrac12\,\frac{\sum_\text{all held-out bulks} B^\mathrm{bulk}}{\sum_\text{all held-out bulks} R^\mathrm{bulk}}.$$
 #
 # *Pooled* means that all held-out rows of all five folds go into one sum, instead of
 # computing S per fold and averaging the five values. Kaggle does the same over the 20 test
@@ -350,7 +381,7 @@ display(
 # - **log-CP10k:** each cell's counts are scaled to 10,000 in total and log-transformed,
 #   $\log(1 + x)$, which removes differences in sequencing depth between cells;
 # - **HVGs (highly variable genes):** only the 1000, 2000 or 4000 genes whose expression varies
-#   most across cells are used as input, or all ~ 18,000 genes. They are ranked within every
+#   most across cells are used as input, or all 7,725 genes of the panel. They are ranked within every
 #   training sample and then combined (scanpy's `seurat` method), which favours genes that are
 #   variable in many samples over genes driven by one sample;
 # - **standardised:** each gene is optionally scaled to mean 0 and SD 1 over the training cells;
@@ -451,14 +482,26 @@ confusion_plot("baseline", "Baseline, out of fold (cell counts; colour = row fra
 #
 # **The model.** A bulk with gene counts $y$ is written as a mixture of cell-type profiles. The
 # *signature* $S$ (genes × 9 types) holds the mean counts per cell of every type, $p$ are the
-# unknown proportions and $c$ the unknown number of cells (the scale of the bulk):
+# unknown proportions and $c$ an unknown scale of the bulk (explained below):
 #
 # $$\min_{p,\,c}\ \|W(y - c\,S p)\|^2 + \lambda c^2 \|p - p_0\|^2 \quad \text{s.t. } p \ge 0,\ \textstyle\sum p = 1.$$
 #
 # With $\lambda = 0$ this is **weighted constrained least squares (W-CLS)**, a standard
 # deconvolution method (see the deconvolution review in NAR 2024): least squares with a weight
 # per gene (the diagonal matrix $W$), proportions constrained to be non-negative and to sum to
-# one. With $q = c\,p$ it is a non-negative least-squares problem. The settings:
+# one. With $q = c\,p$ it is a non-negative least-squares problem.
+#
+# **Why the scale $c$.** Section 1 showed that a bulk is a sum of N whole cells, so its expected
+# counts are $N \sum_k p_k \bar x_{gk} = N\,S p$. The bulk's counts are not that raw sum,
+# though: the total counts of the training bulks (5.8–9.8 million) do not grow with N (their
+# correlation with N is −0.22), so each bulk was also brought to its own sequencing depth. The
+# expected counts are therefore $c\,S p$, where the single unknown factor $c$ absorbs both the
+# number of cells and the depth. Since $p$ sums to one, $c$ is fit freely for every bulk and
+# only the *shape* of $y$ across genes determines $p$. Because $S$ holds raw counts per cell,
+# that shape already weights each type by its RNA content, so $p$ comes out as a fraction of
+# cells.
+#
+# The settings:
 #
 # - **signature from:** *pooled*, the mean over all training cells of a type, or *own sample*,
 #   the mean over the cells of the bulk's own single-cell sample. For the own-sample signature
@@ -726,7 +769,7 @@ plt.show()
 # **Decision:** average 5 seeds, scANVI weight w = 0.8, CV score **0.0485**. 4 seeds scored
 # 0.0003 better, but that is noise, and more seeds is the variance-reducing choice. The
 # optimal w grows with the number of seeds because the average of several scANVI runs is more
-# reliable than one. Section 10 revisits this with 15 seeds.
+# reliable than one.
 
 # %% [markdown]
 # ## 6. Sharpness of the signature weights (sweep `2026_11_20_signature_sharpness`): no change
@@ -868,262 +911,122 @@ plt.show()
 #   variant.
 
 # %% [markdown]
-# ## 8. A stricter rule for adopting changes
+# ## 8. The T/NK split (sweeps `2026_12_01_booster_tnk`, `2026_12_01_averaged_tnk_expert`)
 #
-# From here on the gains were small, so a change is adopted only if it passes three tests
-# against the current best (the 5-seed blend with the specialist, CV score 0.0475):
+# The starting point is the first submission: the pipeline of section 7 with 15 scANVI seeds
+# (CV score 0.0485). Most of its remaining cell error is between T and NK cells. Two steps
+# change only how each cell's T + NK probability $m = p_T + p_{NK}$ is split; all other
+# probabilities stay as they are.
 #
-# 1. the CV score improves;
-# 2. at least 3 of the 5 folds do not get worse (S per fold);
-# 3. the CV score computed without the P2 fold improves too.
+# 1. **Booster split.** The same blend and specialist are built once more with gradient-boosted
+#    trees on the 2000 HVGs in place of the logistic regression. Their split
+#    $s_T = p'_T / (p'_T + p'_{NK})$ replaces the base split: $p_T \to m\,s_T$,
+#    $p_{NK} \to m\,(1 - s_T)$.
+# 2. **T/NK expert.** A model trained only on T and NK cells gives a split $e$, which is mixed
+#    in with weight $w$: $p_T \to m\,((1 - w)\,s_T + w\,e_T)$. Its features are the 75 + 75
+#    genes with the most consistent T vs NK difference across the training patients, five
+#    module scores and the log library size, each also as a percentile rank within the cell's
+#    sample. The *averaged* expert is the mean of boosted-tree models, one for each training
+#    patient and trained without it; the *single* expert is one such model.
 #
-# P2 has by far the worst cell term. Its sample is a stress outlier: 42 % of its T-like cells
-# have a high stress score, against at most 21 % in the other training samples and 6–13 % in
-# the test samples. A change that only helps P2 says little about the test patients.
+# Both steps leave the bulk term unchanged, so the plots show the cell term.
 
 # %%
-current = folds("2026_11_21_scanvi_15_seeds")
-current = current[current["label"] == "seeds5_w0.8_beta0.25"].set_index("fold")
-fig, ax = plt.subplots(figsize=(6, 2.4))
-x = np.arange(len(FOLDS))
-ax.bar(x - 0.18, current.loc[FOLDS, "cell_term"], width=0.34, color=BLUE, label="cell term")
-ax.bar(x + 0.18, current.loc[FOLDS, "bulk_term"], width=0.34, color=ORANGE, label="bulk term")
-ax.set_xticks(x, FOLDS)
-ax.set_ylabel("normalised Brier (per fold)")
-ax.legend(frameon=False)
-ax.set_title("P2 dominates the cell term (current best, per fold)")
-plt.show()
+booster = sweep("2026_12_01_booster_tnk")
+expert = sweep("2026_12_01_averaged_tnk_expert")
+tnk = pd.read_csv(DATA / "tnk_errors.csv", index_col="stage")
 
-# %% [markdown]
-# ## 9. Two ideas that were rejected
-#
-# ### 9a. Test cells as extra unlabelled scANVI input (sweep `2026_11_21_scanvi_test_pool`)
-#
-# Recall that scANVI trains on labelled cells together with unlabelled ones, the cells it has to
-# predict (section 4). The idea: give it more unlabelled data in every fold by adding the
-# Kaggle test cells to the held-out patient. Seeds 0–4 were retrained this way, and the blend
-# weight w and the specialist share β (section 7) were re-swept.
 
-# %%
-pool = sweep("2026_11_21_scanvi_test_pool")
-best_pool = pool.loc[pool.groupby("unlabelled_pool")["S_pooled"].idxmin()]
-display(
-    table(
-        best_pool,
-        ["unlabelled_pool", "scanvi_weight", "beta", *SCORES],
-        "pool_target_w0.8_beta0.25",
-        n=None,
-        caption="Best w and β for each unlabelled input (5 seeds, with the specialist)",
-    )
-)
+def grid(frame: pd.DataFrame, prefix: str) -> pd.DataFrame:
+    rows = frame[frame["label"].str.fullmatch(rf"{prefix}[\d.]+")]
+    return rows.assign(x=rows["label"].str.removeprefix(prefix).astype(float)).sort_values("x")
 
-accuracy = pd.read_csv(DATA / "scanvi_seed_accuracy.csv")
-fig, axs = plt.subplots(1, len(FOLDS), figsize=(9, 2.4), sharey=True)
-for ax, fold in zip(axs, FOLDS):
-    for position, (pool_name, colour) in enumerate([("target", BLUE), ("target_and_test", RED)]):
-        values = accuracy[
-            (accuracy["fold"] == fold)
-            & (accuracy["unlabelled_pool"] == pool_name)
-            & (accuracy["seed"] < 5)
-        ]["accuracy"]
-        ax.scatter(np.full(len(values), position), values, color=colour, s=16)
-    ax.set_xticks([0, 1], ["held-out\npatient", "+ test\ncells"])
-    ax.set_xlim(-0.6, 1.6)
-    ax.set_title(fold)
-axs[0].set_ylabel("accuracy of one scANVI seed")
-fig.suptitle("Seeds 0–4: adding the test cells hurts P2 and, for 3 seeds, P7", fontsize=9)
+
+fig, axes = plt.subplots(1, 3, figsize=(11.5, 3.3))
+shares = grid(booster, "tnk_split_share")
+axes[0].plot(shares["x"], shares["cell_term_pooled"], marker="o", ms=4, color=BLUE)
+axes[0].set(xlabel="share of the booster split", ylabel="CV cell term", title="1. Booster split")
+
+for prefix, colour, name in (
+    ("tree_w", ORANGE, "single expert"),
+    ("bagged_w", BLUE, "averaged expert"),
+):
+    curve = grid(expert, prefix)
+    axes[1].plot(curve["x"], curve["cell_term_pooled"], marker="o", ms=4, color=colour, label=name)
+selected = expert.set_index("label").loc["bagged_w0.5", "cell_term_pooled"]
+axes[1].scatter(0.5, selected, s=90, facecolors="none", edgecolors=GREEN, linewidths=1.5, zorder=3)
+axes[1].annotate("selected, w = 0.5", (0.5, selected), (0.58, selected), va="center", fontsize=7)
+axes[1].set(xlabel="weight w of the expert (0 = booster split)", title="2. T/NK expert")
+axes[1].legend(frameon=False, fontsize=7)
+
+for column, colour, name in (
+    ("Brier sum, T_cells", BLUE, "true T cells"),
+    ("Brier sum, NK_cells", ORANGE, "true NK cells"),
+):
+    axes[2].plot(tnk.index, tnk[column], marker="o", ms=5, color=colour, label=name)
+axes[2].tick_params(axis="x", labelsize=7)
+axes[2].set(ylabel="summed Brier score, out of fold", title="Error of the T and NK cells")
+axes[2].legend(frameon=False, fontsize=7)
 plt.tight_layout()
 plt.show()
-comparison = json.loads((DATA / "acceptance_test_pool.json").read_text())
-display(
-    acceptance_table(
-        {"test": comparison["test_pool_vs_baseline"]},
-        {"test": "+ test cells (best w, β) vs. held-out patient only (w 0.8, β 0.25)"},
-    )
-    .style.format(precision=4)
-    .set_caption("Acceptance tests of section 8")
-)
 
 # %% [markdown]
-# **Rejected:** a CV score of 0.065–0.076 against 0.0475, failing all three tests. With the
-# test samples s9/s10 in the unlabelled input, s7's endothelial cells get much more
-# Myofibroblast probability (0.09 → 0.29). This blurs the own-sample signature, and P7's bulk
-# term jumps from 0.009 to 0.099.
-#
-# **What this changed in the final fit.** CV only validates scANVI with one patient's cells as
-# unlabelled input, whereas the final fit so far used all four test samples at once. We
-# therefore added a final-fit variant that fits scANVI **once per test patient** (section 11).
-#
-# ### 9b. A correction learned on simulated bulks (sweep `2026_11_21_simulated_residual`)
-#
-# With only 12 training bulks, little can be learned about the remaining bulk error. We
-# therefore simulated *pseudobulks*: sums of real training cells of one sample, with
-# proportions drawn from a Dirichlet distribution around that sample's composition (its
-# concentration, 25–44, fit to the spread of the real replicate pairs), the single-cell → bulk
-# gene factor of section 3, and negative-binomial count noise matching the real bulks. On these
-# simulations W-CLS reaches a Brier of ≈ 0.0011, against 0.0015 on the real bulks, so the
-# simulations are realistic. Two uses were tested:
-#
-# - **learned correction:** a ridge regression trained on the simulations that corrects the
-#   W-CLS proportions;
-# - **gene weights from simulated bulks:** the inverse-variance gene weights of section 3,
-#   estimated from the residuals on the simulations instead of on the 12 real bulks.
-
-# %%
-simulated = sweep("2026_11_21_simulated_residual")
-display(
-    table(
-        simulated,
-        ["weights_from", "corrected", *SCORES],
-        "weights_real_corr0",
-        n=None,
-        caption="All four combinations; bold: the current pipeline (real bulks, no correction)",
-    )
-)
-names = {
-    "weights_simulation_corr0": "gene weights from simulated bulks",
-    "weights_simulation_corr1": "gene weights from simulated bulks + learned correction",
-    "weights_real_corr1": "learned correction",
-}
-display(
-    acceptance_table(json.loads((DATA / "acceptance_simulated_residual.json").read_text()), names)
-    .style.format(precision=4)
-    .set_caption("Acceptance tests of section 8, against the current pipeline")
-)
+# **Decision:** the booster split (CV score 0.0467 → 0.0459), then the averaged expert at
+# w = 0.5 (→ 0.0449), with the bulk ensemble of section 9 underneath. Averaging over left-out
+# patients beats the single expert at every weight. CV prefers w = 0.4 by 0.00003; 0.5 was
+# submitted.
 
 # %% [markdown]
-# **Rejected:** all variants stay within 0.0001 of the current pipeline. When the strength of
-# the correction was chosen by leaving one sample out, "no correction" won in 4 of 5 folds. The
-# simulated gene weights improve the CV score by 0.0001, but only 2 of 5 folds do not get worse.
-# The remaining bulk error is specific to each sample (errors of the signature caused by
-# annotation errors, deviations of single replicates), which a model that only sees the
-# estimate and the composition cannot learn.
-
-# %% [markdown]
-# ## 10. Fifteen scANVI seeds (sweep `2026_11_21_scanvi_15_seeds`)
+# ## 9. Bulk ensemble (sweep `2026_11_27_bulk_members`)
 #
-# Seeds 5–14 were trained with the same settings. For the average of 5, 10 and 15 seeds, the
-# blend weight w and the specialist share β were re-swept.
+# The bulk prediction becomes the mean of three estimates, all from the cell probabilities
+# before the T/NK steps:
+#
+# - **W-CLS** of section 3;
+# - **trimmed-bias W-CLS:** the gene factor $f_g$ from the 30 % trimmed mean of the log
+#   ratios instead of their median;
+# - **pseudobulk networks:** MLPs (hidden layers 512, 256, 128) on $\log(1 + \text{CPM})$
+#   profiles, trained with the Brier loss on bulks simulated from the training cells; nine
+#   networks (three seeds × three simulations) are averaged.
+#
+# Only the bulk term changes.
 
 # %%
-fifteen = sweep("2026_11_21_scanvi_15_seeds")
-SUBMITTED = "seeds15_w0.8_beta0.25"
-best_n = fifteen.loc[fifteen.groupby("n_scanvi_seeds")["S_pooled"].idxmin()]
-display(
-    table(
-        best_n,
-        ["n_scanvi_seeds", "scanvi_weight", "beta", *SCORES],
-        SUBMITTED,
-        n=None,
-        caption="Best w and β for each number of averaged seeds",
-    )
+members = sweep("2026_11_27_bulk_members").sort_values("bulk_term_pooled")
+member_names = {"wcls": "W-CLS", "trim0.3": "trimmed-bias W-CLS", "learner_x3": "networks"}
+names = [" + ".join(member_names[m] for m in label.split("+")) for label in members["label"]]
+counts = members["label"].str.count(r"\+") + 1
+fig, ax = plt.subplots(figsize=(6.5, 2.8))
+ax.barh(
+    names, members["bulk_term_pooled"], color=counts.map({1: GREY, 2: AQUA, 3: BLUE}), height=0.6
 )
-display(
-    fifteen[fifteen["beta"] == 0.25]
-    .pivot_table(index="scanvi_weight", columns="n_scanvi_seeds", values="S_pooled")
-    .rename_axis(index="scANVI weight w", columns="seeds averaged")
-    .style.format(precision=4)
-    .highlight_min(axis=0, props=BEST_ROW)
-    .set_caption("CV score at β = 0.25; green: best w for each number of seeds")
-)
-
-# %%
-target = accuracy[accuracy["unlabelled_pool"] == "target"]
-fig, ax = plt.subplots(figsize=(7, 2.8))
-for offset, fold, colour in zip(
-    np.linspace(-0.3, 0.3, 5), FOLDS, [BLUE, ORANGE, AQUA, YELLOW, VIOLET]
-):
-    part = target[target["fold"] == fold]
-    ax.plot(part["seed"] + offset * 0.3, part["accuracy"], "o", ms=4, color=colour, label=fold)
-ax.axvspan(-0.5, 4.5, color="#f1f0ec", zorder=0)
-ax.text(2, 0.905, "seeds 0–4", ha="center", fontsize=7, color="#52514e")
-ax.set_xlabel("scANVI seed")
-ax.set_ylabel("accuracy of one seed")
-ax.legend(frameon=False, fontsize=7, ncol=5, loc="lower center", bbox_to_anchor=(0.5, -0.42))
-ax.set_title("P7 is bimodal across seeds; seeds 0–4 were all in the good mode")
+for position, value in enumerate(members["bulk_term_pooled"]):
+    ax.text(value + 0.0002, position, f"{value:.4f}", va="center", fontsize=7)
+ax.invert_yaxis()
+ax.set_xlabel("CV bulk term")
+ax.set_title("One member (grey), two (green) and all three (blue)")
 plt.show()
 
-per_fold = folds("2026_11_21_scanvi_15_seeds")
-per_fold = per_fold[per_fold["label"].isin(["seeds5_w0.8_beta0.25", SUBMITTED])]
-per_fold["seeds"] = per_fold["label"].map(
-    {"seeds5_w0.8_beta0.25": "5 seeds", SUBMITTED: "15 seeds"}
-)
-display(
-    per_fold.pivot_table(index="fold", columns="seeds", values=["S", "cell_term", "bulk_term"])
-    .rename(columns=NAMES, level=0)
-    .style.format(precision=4)
-    .set_caption("Per-fold scores of 5 and 15 seeds (w 0.8, β 0.25)")
-)
+# %% [markdown]
+# **Decision:** the mean of all three, bulk term 0.0153 → **0.0117**, CV score 0.0485 →
+# 0.0467. The networks are the weakest alone but add the most to W-CLS; without W-CLS, the
+# mean of the other two scores about the same.
 
 # %% [markdown]
-# **Result:** 15 seeds score 0.0485, worse than 5 seeds (0.0475), and the whole difference
-# comes from P7. Three of the ten new seeds (6, 9 and 12) land in a bad mode on P7, while seeds
-# 0–4 all happened to land in the good one. The 5-seed score was a lucky draw, so **0.0485 is
-# the honest estimate**. The best w (0.8–0.9) and β (0.25) did not move.
+# ## 10. The selected submission
 #
-# **Decision:** use 15 seeds anyway. On the test set we cannot tell which seeds are in a bad
-# mode, and averaging more seeds lowers the variance of the test prediction. This is the one
-# change adopted although it fails the acceptance tests of section 8, deliberately and for this
-# reason.
-
-# %%
-fifteen_names = {
-    label: f"{n} seeds, w {w:g}, β {b:g}"
-    for label, n, w, b in fifteen[["label", "n_scanvi_seeds", "scanvi_weight", "beta"]].values
-}
-display(
-    acceptance_table(json.loads((DATA / "acceptance_15_seeds.json").read_text()), fifteen_names)
-    .head(6)
-    .style.format(precision=4)
-    .set_caption("Acceptance tests against 5 seeds, w 0.8, β 0.25 (best six candidates)")
-)
-
-# %% [markdown]
-# ## 11. Final fit and the submission (sweep `2026_11_21_final_fit_protocols`)
-#
-# All models are refit on all training cells. The temperatures come from the 15-seed
-# out-of-fold predictions. scANVI was fit on the test cells in two ways:
-#
-# - **pooled:** all four test samples as unlabelled input at once;
-# - **per patient:** one fit per test patient (s5; s6; s9 + s10), as in cross-validation, where
-#   the unlabelled input is always one patient (section 9a).
-
-# %%
-protocols = json.loads((DATA / "protocol_comparison.json").read_text())
-display(
-    pd.DataFrame(
-        {
-            sample: {
-                "same most likely type": values["argmax_agreement"],
-                "mean |difference in probability|": values["mean_abs_prob_difference"],
-            }
-            for sample, values in protocols["per_sample"].items()
-        }
-    )
-    .T.rename_axis("test sample")
-    .style.format(precision=4)
-    .set_caption("Pooled vs. per-patient scANVI fit on the test cells")
-)
-print(
-    f"mean squared difference of the bulk predictions: {protocols['bulk_mean_squared_difference']:.1e}"
-)
-
-# %% [markdown]
-# The two variants agree on the most likely type for 99.1 % of the cells, and their bulk
-# predictions are practically equal. Only the per-patient file, which mirrors
-# cross-validation, was submitted.
-#
-# The first plot shows the predicted composition of each test sample: the mean predicted
-# probability of each cell type over the sample's cells. The two plots below it show the same
-# for the training samples, once with the true labels and once with the out-of-fold predictions
-# of the submitted pipeline, so the predicted test compositions can be judged against how well
-# the pipeline recovers known ones.
+# Submission 9 is the pipeline of section 7 with 15 scANVI seeds, the two T/NK steps of
+# section 8 and the bulk ensemble of section 9. Every model is refit on all training cells;
+# scANVI is fit once per test patient (s5; s6; s9 + s10), so that, as in cross-validation, its
+# unlabelled input is always one patient. The plots show the predicted composition of the test
+# samples, the true and out-of-fold predicted composition of the training samples, the
+# out-of-fold confusion matrix and the remaining bulk error per cell type.
 
 # %%
 test_composition = pd.read_csv(DATA / "test_predicted_composition.csv", index_col="sample")
 composition_plot(
     test_composition.loc[["s5", "s6", "s9", "s10"]],
-    "Test samples: predicted composition (submitted file)",
+    "Test samples: predicted composition (selected submission)",
     "mean predicted probability",
 )
 composition_plot(
@@ -1132,7 +1035,7 @@ composition_plot(
 predicted_composition = pd.read_csv(DATA / "train_predicted_composition.csv", index_col="sample")
 composition_plot(
     predicted_composition.loc[true_composition.index],
-    "Training samples: predicted composition (submitted pipeline, out of fold)",
+    "Training samples: predicted composition (out of fold)",
     "mean predicted probability",
 )
 display(
@@ -1142,154 +1045,107 @@ display(
     .background_gradient(cmap="RdBu_r", vmin=-0.05, vmax=0.05, axis=None)
     .set_caption("Predicted minus true fraction, per training sample (out of fold)")
 )
+confusion_plot("selected", "Selected submission, out of fold")
 
-# %%
-confusion_plot("submitted", "Submitted pipeline, out of fold")
-
-errors = pd.read_csv(DATA / "submitted_bulk_squared_errors.csv", index_col="bulk")
+errors = pd.read_csv(DATA / "selected_bulk_squared_errors.csv", index_col="bulk")
 fig, ax = plt.subplots(figsize=(6, 2.4))
-mean_error = errors[CELL_TYPES].mean()
-ax.bar([short(c) for c in CELL_TYPES], mean_error, color=BLUE)
+ax.bar([short(c) for c in CELL_TYPES], errors[CELL_TYPES].mean(), color=BLUE)
 ax.set_ylabel("mean squared error")
 ax.set_title("Remaining bulk error per cell type (out of fold, 12 training bulks)")
 plt.xticks(rotation=45, ha="right")
 plt.show()
 
 # %% [markdown]
-# **Kaggle:** the per-patient submission scored **0.05274** on the public leaderboard (computed
-# on all test rows), against a CV score of 0.0485. The gap is small, so the cross-validation
-# tracks the leaderboard.
+# ## 11. Summary
 #
-# One risk that cross-validation cannot measure remains. About 300 test cells (mostly s9/s10)
-# look like *mural cells*, the pericytes and smooth-muscle cells around blood vessels (high
-# ACTA2, TAGLN, RGS5; low COL1A1, DCN, LUM). The pipeline calls most of them Myofibroblasts, but
-# 19 of the 24 such training cells are labelled Fibroblasts. If the test labels followed that
-# convention, these cells alone would cost about +0.02–0.03 in S. The observed gap of +0.004
-# suggests that this worst case did not happen.
-
-# %% [markdown]
-# ## 12. Summary: the best model of every stage
-#
-# Every row is the best (or the chosen) configuration of one experiment, scored by the
-# competition score on the cross-validation predictions (**CV score**, section 1), sorted
-# best first. The fold mean ± SD is S computed per fold and averaged over the 5 folds. Only
-# the submitted pipeline has a Kaggle score. Green: the best CV score, and the submitted
-# pipeline (bold).
-#
-# The best CV score belongs to a rejected change, the gene weights from simulated bulks
-# (section 9b). Its gain of 0.0001 came with only 2 of 5 folds not getting worse, so it failed
-# the acceptance tests of section 8. The submitted 15-seed pipeline scores 0.001 worse than
-# the 5-seed pipeline with the specialist for the reason given in section 10: the five seeds
-# were a lucky draw.
+# The first table lists the 60 best of all model variants scored in cross-validation: a sweep
+# over a single setting contributes its best setting and, if different, the submitted one.
+# Screens on one to three scANVI seeds are not included. Submitted models are **bold**, the
+# selected submission is green. The second table and the plot show the nine Kaggle
+# submissions; green marks the best CV score and the best Kaggle score (bold, the selected
+# submission).
 
 # %%
-stages = [
-    (
-        "2026_11_20_logreg_prior_baseline",
-        BASELINE,
-        "logistic regression; bulk = mean predicted cell distribution",
-        "kept",
-    ),
-    ("2026_11_20_wcls_deconvolution", WCLS, "+ own-sample W-CLS deconvolution", "kept"),
-    ("2026_11_20_scanvi_ensemble", "scanvi_hvg2000_lat30_w1.0", "scANVI alone (1 seed)", "dropped"),
-    ("2026_11_20_scanvi_ensemble", SCANVI_BLEND, "0.6 scANVI + 0.4 log. regression", "kept"),
-    (
-        "2026_11_20_blend_smoothing",
-        smoothing["label"].iloc[0],
-        "+ kNN and smoothing",
-        "rejected",
-    ),
-    ("2026_11_20_scanvi_seeds", SEEDS, "5 scANVI seeds, w 0.8", "kept"),
-    (
-        "2026_11_20_signature_sharpness",
-        "blend_sigT1_lam0",
-        "signature temperature (1-seed blend)",
-        "no change",
-    ),
-    ("2026_11_20_group_specialist", SPECIALIST, "+ T/NK/Myofibroblast specialist, β 0.25", "kept"),
-    (
-        "2026_11_21_scanvi_test_pool",
-        best_pool.sort_values("S_pooled")["label"].iloc[-1],
-        "test cells as extra scANVI input",
-        "rejected",
-    ),
-    (
-        "2026_11_21_simulated_residual",
-        simulated["label"].iloc[0],
-        "gene weights from simulated bulks",
-        "rejected",
-    ),
-    ("2026_11_21_scanvi_15_seeds", SUBMITTED, "15 scANVI seeds (submitted)", "submitted"),
-]
-rows = []
-for name, label, description, status in stages:
-    row = sweep(name).set_index("label").loc[label]
-    rows.append(
+SUBMISSIONS = {
+    1: "15 scANVI seeds + LR + specialist",
+    2: "development variant of 1",
+    3: "scArches variant of 1",
+    4: "1 + bulk ensemble",
+    5: "4 + marker-based relabelling",
+    6: "4 + booster T/NK split",
+    7: "6 + single expert, 30 %",
+    8: "7 + pairwise specialists",
+    9: "6 + averaged expert, 50 %",
+}
+models = pd.read_csv(DATA / "models.csv")
+
+
+def summary_table(frame: pd.DataFrame) -> pd.DataFrame:
+    submitted = frame["submission"].notna()
+    return pd.DataFrame(
         {
-            "stage": description,
-            "status": status,
-            "CV score": row["S_pooled"],
-            "CV cell term": row["cell_term_pooled"],
-            "CV bulk term": row["bulk_term_pooled"],
-            "fold mean ± SD of S": f"{row['S_mean']:.4f} ± {row['S_std']:.4f}",
-            "Kaggle public": "0.05274" if label == SUBMITTED else "not submitted",
+            "model": frame["model"],
+            "setting": frame["label"],
+            "status": np.where(
+                submitted, frame["submission"].map(lambda n: f"submission {n:.0f}"), "not submitted"
+            ),
+            "CV score": frame["S_pooled"],
+            "CV cell term": frame["cell_term_pooled"],
+            "CV bulk term": frame["bulk_term_pooled"],
+            "fold mean ± SD of S": [
+                f"{m:.4f} ± {s:.4f}" for m, s in zip(frame["S_mean"], frame["S_std"])
+            ],
+            "Kaggle public": [f"{k:.5f}" if pd.notna(k) else "" for k in frame["kaggle"]],
         }
-    )
-summary = pd.DataFrame(rows).sort_values("CV score").reset_index(drop=True)
+    ).reset_index(drop=True)
 
 
-def summary_style(row):
-    css = BEST_ROW if row.name == 0 or row["status"] == "submitted" else ""
-    if row["status"] == "submitted":
+best = summary_table(models.head(60))
+
+
+def model_style(row):
+    css = "font-weight: bold" if row["status"] != "not submitted" else ""
+    if row["status"] == "submission 9":
+        css += "; " + BEST_ROW
+    return [css] * len(row)
+
+
+display(
+    best.style.apply(model_style, axis=1)
+    .format(precision=4)
+    .hide(axis="index")
+    .set_caption("The 60 best model variants by CV score")
+)
+
+kaggle = models.dropna(subset=["submission"]).sort_values("S_pooled")
+kaggle = kaggle.assign(model=kaggle["submission"].map(lambda n: f"{n:.0f}. {SUBMISSIONS[n]}"))
+submissions = summary_table(kaggle).drop(columns=["setting", "status"])
+scores = submissions["Kaggle public"].astype(float)
+
+
+def submission_style(row):
+    css = BEST_ROW if row.name == 0 or scores[row.name] == scores.min() else ""
+    if scores[row.name] == scores.min():
         css += "; font-weight: bold"
     return [css] * len(row)
 
 
 display(
-    summary.style.apply(summary_style, axis=1)
+    submissions.style.apply(submission_style, axis=1)
     .format(precision=4)
     .hide(axis="index")
-    .set_caption("Best configuration of every stage, sorted by CV score")
+    .set_caption("The Kaggle submissions, sorted by CV score")
 )
 
-# %%
+order = kaggle.sort_values("submission")
+y = np.arange(len(order))[::-1]
 fig, ax = plt.subplots(figsize=(7, 3.4))
-y = np.arange(len(summary))[::-1]
-colours = [ORANGE if status == "submitted" else BLUE for status in summary["status"]]
-ax.barh(y, summary["CV score"], color=colours, height=0.6)
-for position, value in zip(y, summary["CV score"]):
-    ax.text(value + 0.002, position, f"{value:.4f}", va="center", fontsize=7)
-ax.set_yticks(y, summary["stage"], fontsize=7)
-ax.set_xlabel("CV score: competition score on the out-of-fold predictions (lower is better)")
-ax.set_title("From 0.137 to 0.0485 in CV; 0.0527 on Kaggle (submitted pipeline in orange)")
+ax.barh(y + 0.18, order["S_pooled"], 0.36, color=BLUE, label="CV score")
+ax.barh(y - 0.18, order["kaggle"], 0.36, color=ORANGE, label="Kaggle public score")
+ax.set_yticks(y, order["model"], fontsize=7)
+ax.get_yticklabels()[-1].set_fontweight("bold")
+ax.set_xlim(0.04, None)
+ax.set_xlabel("score (lower is better)")
+ax.set_title("The nine submissions in order; the selected one (9) is bold")
+ax.legend(frameon=False, fontsize=7, loc="lower right")
 plt.show()
-
-# %% [markdown]
-# ## 13. Batch effects
-#
-# A *batch effect* is a systematic difference in measured expression that comes from how a
-# sample was processed (sequencing run, chemistry, dissociation, handling) or from the donor,
-# rather than from the cell type. A model can mistake such a difference for biology and fail
-# on new samples. There are three kinds in this project, and the pipeline handles each:
-#
-# 1. **Between samples and patients, within the single-cell data.** Every training sample comes
-#    from a different patient and processing, and every test patient is new.
-#    - scANVI corrects for it explicitly: the sample is its *batch key* (section 4), so the
-#      autoencoder models each sample's shift separately and the classifier works on a latent
-#      space with that shift removed.
-#    - The logistic regression does not correct for it: its genes are standardised over all
-#      training cells together, not per sample. Its HVGs are, however, chosen to be variable in
-#      many samples (section 2). The two models err differently, which is one reason the blend
-#      beats either alone.
-#    - A second explicit correction, Harmony with a kNN classifier (section 4), added nothing
-#      on top of scANVI.
-#    - Leave-one-patient-out cross-validation (section 1) measures exactly this: every score
-#      is computed on a patient the models never saw.
-# 2. **Between single-cell and bulk sequencing.** The same gene is measured with a different
-#    efficiency by the two protocols (SD of the log-ratio ≈ 0.75, stable across samples). The
-#    per-gene single-cell → bulk factor learned on the training bulks (section 3) corrects it.
-# 3. **Between a bulk and a reference from other patients.** A signature pooled over other
-#    patients carries their batch effects into the deconvolution. The own-sample signature
-#    (section 3) avoids this completely: each bulk is deconvolved with the cells of its own
-#    tissue sample, which share its patient and processing. This is why it lowered the CV bulk
-#    term from 0.112 to 0.025.

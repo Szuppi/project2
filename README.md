@@ -1,6 +1,6 @@
 # ML4G Project 2: cell-type annotation and bulk deconvolution
 
-Selected Kaggle submission: public score **0.04457**; local leave-one-patient-out cross-validation: 0.0449. The file is `submission_package/logs/sweep_outputs/run_submission/submission.csv`.
+The selected (best) Kaggle submission has a public score of **0.04457**, finishing at $3^{\mathrm{rd}}$ place of the competition. Local leave-one-patient-out cross-validation scored 0.0449. The submission `.csv` file is `submission_package/logs/sweep_outputs/run_submission/submission.csv`.
 
 ## Setup
 
