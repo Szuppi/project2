@@ -1,4 +1,4 @@
-"""Why some scANVI seeds fail on P7: the P7 fold retrained for all 15 seeds, with its internals kept.
+"""Why some scANVI seeds fail on P7: the P7 fold refit for all 15 seeds, with its internals kept.
 
 In 2026_11_21_scanvi_15_seeds the seeds 6, 9 and 12 reached only .927-.949
 accuracy on P7 (others .963-.972). The cached probabilities only show the
@@ -90,7 +90,7 @@ def fit_seed(sweep, sc, fold, seed: int) -> None:
 
 
 def locate_endothelial(sweep, sc, fold) -> pd.DataFrame:
-    """Where the held-out endothelial cells sit relative to the labelled cells, per seed and space."""
+    """Where the held-out endothelial cells lie among the labelled cells, per seed and space."""
     val = fold.val_cells(sc)
     labels = sc.labels()
     train_labels, target_labels = labels[~val], labels[val]

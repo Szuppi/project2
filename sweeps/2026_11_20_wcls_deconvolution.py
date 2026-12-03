@@ -124,8 +124,10 @@ def evaluate(sweep, sc, bulk, folds, cells, fitted) -> None:
         sweep.record(label, config_dict, metrics, fold_scores)
         bulk_pred.to_csv(sweep.run_dir(label) / "oof_bulk.csv")
         sweep.log.info(
-            f"{label}: S_pooled {metrics['S_pooled']:.4f}, bulk term {metrics['bulk_term_pooled']:.4f}, "
-            f"bulk Brier {metrics['bulk_brier_mean']:.4f}, cond {metrics['condition_number_mean']:.1f}"
+            f"{label}: S_pooled {metrics['S_pooled']:.4f}, "
+            f"bulk term {metrics['bulk_term_pooled']:.4f}, "
+            f"bulk Brier {metrics['bulk_brier_mean']:.4f}, "
+            f"cond {metrics['condition_number_mean']:.1f}"
         )
 
 

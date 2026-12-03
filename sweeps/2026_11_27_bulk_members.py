@@ -46,6 +46,7 @@ NAMES = {"wcls": "wcls", "trimmed": "trim0.3", "learner": "learner_x3"}
 def main() -> None:
     if not torch.cuda.is_available():
         raise SystemExit("a CUDA GPU is needed: the learner gives different results on a CPU")
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(6)
     sweep = Sweep(Path(__file__).stem)
     sc, bulk = load_single_cell("train"), load_bulk("train")

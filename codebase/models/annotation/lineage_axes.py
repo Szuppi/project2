@@ -26,7 +26,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 
 from codebase.experiments.calibration import apply_temperature
 from codebase.features.io import CELL_TYPES, SingleCellData
-from codebase.features.modules import module_scores
+from codebase.features.modules import MODULE_INDEX, module_scores
 from codebase.models.annotation.tnk_expert import (
     NK_CELLS,
     T_CELLS,
@@ -133,15 +133,16 @@ def apply_axis(base: np.ndarray, p: np.ndarray, axis, weight) -> np.ndarray:
 def coarse_classes(sc: SingleCellData, modules: np.ndarray, split: bool = False) -> np.ndarray:
     """0 T + NK, 1 Fibroblasts, 2 Myofibroblasts, -1 other types.
 
-    With `split`, Myofibroblasts whose module score 4 exceeds module score 2
-    form a class 3 of their own (their probability is added to class 2).
+    With `split`, Myofibroblasts whose stromal module score exceeds their T-cell
+    score form a class 3 of their own (their probability is added to class 2).
     """
     labels = sc.labels()
     classes = np.full(len(labels), -1)
     for i, group in enumerate(COARSE):
         classes[np.isin(labels, group)] = i
     if split:
-        classes[(classes == 2) & (modules[:, 4] > modules[:, 2])] = 3
+        stromal_like = modules[:, MODULE_INDEX["stromal"]] > modules[:, MODULE_INDEX["t_cell"]]
+        classes[(classes == 2) & stromal_like] = 3
     return classes
 
 
@@ -157,7 +158,10 @@ def coarse_genes(sc: SingleCellData, expression, val: np.ndarray) -> np.ndarray:
 def coarse_features(sc: SingleCellData, expression, modules, genes) -> np.ndarray:
     depth = np.log1p(sc.adata.X.sum(axis=1).A1)
     values = np.column_stack([expression[:, genes].toarray(), modules, depth])
-    identity = modules[:, 2] + 0.5 * modules[:, 1] - modules[:, 4]
+    t_cell, cytotoxic, stromal_score = (
+        modules[:, MODULE_INDEX[name]] for name in ("t_cell", "cytotoxic", "stromal")
+    )
+    identity = t_cell + 0.5 * cytotoxic - stromal_score
     immune, stromal = np.empty_like(values), np.empty_like(values)
     for sample in sorted(set(sc.samples)):
         use = sc.samples == sample

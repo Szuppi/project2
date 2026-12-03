@@ -21,6 +21,7 @@ scANVI predictions are read from the cache. A cache miss stops the sweep.
 
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 from f1_submission import SubmissionConfig
@@ -38,25 +39,22 @@ from codebase.experiments.seed_screen import (
     screen_scores,
     with_reference_p7_endothelial,
 )
+from codebase.experiments.sweep import Sweep
 from codebase.experiments.threads import pin_threads
+from codebase.experiments.tnk_pipeline import scanvi_from_cache_only
 from codebase.features.genes import select_hvgs
 from codebase.features.io import CELL_TYPES, load_bulk, load_single_cell
 from codebase.features.normalise import log_cp10k
-from codebase.models.annotation.scanvi import ScanviAnnotator
 from codebase.paths import SWEEP_OUTPUT_DIR
 
-OUTPUT_DIR = SWEEP_OUTPUT_DIR / "2026_12_01_gene_boosting"
+OUTPUT_DIR = SWEEP_OUTPUT_DIR / Path(__file__).stem
 N_HVG = 2000
 WEIGHTS = (0.0, 0.05, 0.1, 0.2, 0.3)
 MIN_GAIN = 0.001
 S1_SCORE = 0.0485258531595384
 
 
-def forbid_training(*_):
-    raise RuntimeError("scANVI prediction is not in the cache")
-
-
-def boosted_out_of_fold(sc, folds) -> np.ndarray:
+def boosted_out_of_fold(sc, folds, log) -> np.ndarray:
     labels, features = sc.labels(), log_cp10k(sc.adata.X)
     probs = np.zeros((len(labels), len(CELL_TYPES)))
     for fold in folds:
@@ -77,17 +75,18 @@ def boosted_out_of_fold(sc, folds) -> np.ndarray:
             fold_probs = np.zeros((held_out.sum(), len(CELL_TYPES)))
             fold_probs[:, model.classes_] = model.predict_proba(dense[held_out])
             np.save(path, fold_probs)
-            print(f"{fold.name}: fit in {time.time() - start:.0f} s", flush=True)
+            log(f"{fold.name}: fit in {time.time() - start:.0f} s")
         probs[held_out] = np.load(path)
         accuracy = (probs[held_out].argmax(axis=1) == labels[held_out]).mean()
-        print(f"{fold.name}: accuracy {accuracy:.4f}", flush=True)
+        log(f"{fold.name}: accuracy {accuracy:.4f}")
     return probs
 
 
 def main() -> None:
     pin_threads()
-    ScanviAnnotator.fit_predict = forbid_training
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    scanvi_from_cache_only()
+    sweep = Sweep(Path(__file__).stem)
+    log = sweep.log.info
 
     config = SubmissionConfig()
     sc, bulk = load_single_cell("train"), load_bulk("train")
@@ -95,10 +94,10 @@ def main() -> None:
     members, _ = blend_components_out_of_fold(config.blend, sc, folds)
     downstream = Downstream(config, sc, folds)
 
-    raw = boosted_out_of_fold(sc, folds)
+    raw = boosted_out_of_fold(sc, folds, log)
     boosted = apply_temperature(raw, fit_temperature(raw, labels))
     brier = ((boosted - np.eye(len(CELL_TYPES))[labels]) ** 2).sum()
-    print(f"member alone: accuracy {(raw.argmax(axis=1) == labels).mean():.4f}, Brier {brier:.0f}")
+    log(f"member alone: accuracy {(raw.argmax(axis=1) == labels).mean():.4f}, Brier {brier:.0f}")
 
     def cells_with_member(weight: float) -> np.ndarray:
         scanvi_weight = config.blend.scanvi_weight
@@ -112,7 +111,7 @@ def main() -> None:
     reference = cells_with_member(0.0)
     reference_folds = fold_scores(reference)
     s1_score = summarise_folds(reference_folds)["S_pooled"]
-    print(f"s1 {s1_score:.6f}, difference to the record {s1_score - S1_SCORE:.1e}", flush=True)
+    log(f"s1 {s1_score:.6f}, difference to the record {s1_score - S1_SCORE:.1e}")
     if abs(s1_score - S1_SCORE) > 1e-9:
         raise RuntimeError("the reference does not reproduce s1")
 
@@ -158,14 +157,14 @@ def main() -> None:
             "fixed_weights": {str(w): compare(candidates[w]) for w in WEIGHTS[1:]},
         }
         fixed = {w: round(r["S_pooled"], 5) for w, r in results[version]["fixed_weights"].items()}
-        print(f"{version}: nested weights {chosen}, gain {gain:+.5f}, passed {result['passed']}")
-        print(f"  acceptance {result['acceptance']}")
-        print(f"  guards {result['guards']}")
-        print(f"  fold gains {result['fold_gain']}")
-        print(f"  S with one fixed weight {fixed}", flush=True)
+        log(f"{version}: nested weights {chosen}, gain {gain:+.5f}, passed {result['passed']}")
+        log(f"  acceptance {result['acceptance']}")
+        log(f"  guards {result['guards']}")
+        log(f"  fold gains {result['fold_gain']}")
+        log(f"  S with one fixed weight {fixed}")
 
     results["go_on_to_test_fit"] = all(results[v]["nested"]["passed"] for v in ("as_is", "p7ref"))
-    print(f"go on to a test fit: {results['go_on_to_test_fit']}")
+    log(f"go on to a test fit: {results['go_on_to_test_fit']}")
     (OUTPUT_DIR / "comparison.json").write_text(json.dumps(results, indent=2, default=float))
 
 

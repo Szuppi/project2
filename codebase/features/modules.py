@@ -22,8 +22,12 @@ GENE_MODULES = {
         "CD4", "CD8A", "CD8B", "IL7R", "LEF1", "TCF7",
     ],
     "nk_receptor": ["FCGR3A", "KLRC1", "TYROBP", "FCER1G", "XCL1", "XCL2"],
-    "stromal": ["COL1A1", "COL1A2", "COL3A1", "DCN", "LUM", "ACTA2", "TAGLN", "MYL9", "RGS5", "PDGFRB"],
+    "stromal": [
+        "COL1A1", "COL1A2", "COL3A1", "DCN", "LUM", "ACTA2", "TAGLN", "MYL9", "RGS5", "PDGFRB",
+    ],
 }  # fmt: skip
+# column of each module in the output of module_scores
+MODULE_INDEX = {name: i for i, name in enumerate(GENE_MODULES)}
 
 
 def module_scores(

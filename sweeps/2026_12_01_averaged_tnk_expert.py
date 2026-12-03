@@ -90,6 +90,7 @@ def experts_out_of_fold(sc, folds, log) -> dict[str, np.ndarray]:
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(6)
     scanvi_from_cache_only()
     sweep = Sweep(Path(__file__).stem)

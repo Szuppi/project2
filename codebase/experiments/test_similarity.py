@@ -65,7 +65,7 @@ def nearest_training_cells(
 
 
 def neighbour_votes(train: SingleCellData, test: SingleCellData, **embedding) -> pd.DataFrame:
-    """Per test cell, the share of its nearest training cells that come from each training patient."""
+    """Per test cell, the share of its nearest training cells from each training patient."""
     neighbour_patients = train.patients[nearest_training_cells(train, test, **embedding)]
     votes = {p: (neighbour_patients == p).mean(axis=1) for p in sorted(set(train.patients))}
     return pd.DataFrame(votes, index=test.adata.obs_names)

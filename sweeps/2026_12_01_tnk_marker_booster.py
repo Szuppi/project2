@@ -45,6 +45,7 @@ def mixed_split(cells: np.ndarray, expert: np.ndarray, weight: float) -> np.ndar
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(4)
     sweep = Sweep(Path(__file__).stem)
     config = SubmissionConfig()

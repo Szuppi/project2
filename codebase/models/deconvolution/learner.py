@@ -55,7 +55,7 @@ def sample_index(sample: str) -> int:
 
 
 def bias_spread(bulk: BulkData, signatures: dict[str, np.ndarray]) -> np.ndarray:
-    """Per-gene SD over the labelled bulks of log((y + 1) / (expected + 1)), expected without bias."""
+    """Per-gene SD over the labelled bulks of log((y + 1) / (expected + 1)), without bias."""
     log_ratios = []
     for bulk_id in bulk.metadata.index:
         observed = bulk.counts[bulk_id].to_numpy(dtype=float)

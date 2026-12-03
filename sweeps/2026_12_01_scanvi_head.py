@@ -52,6 +52,7 @@ SEEDS = [0, 1, 2]
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(10)
     sweep = Sweep(Path(__file__).stem)
     sc, bulk = load_single_cell("train"), load_bulk("train")

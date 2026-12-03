@@ -71,6 +71,7 @@ def scores(fold_scores: pd.DataFrame) -> dict[str, float]:
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(8)
     group = sys.argv[1] if len(sys.argv) > 1 else "options"
     sweep = Sweep(Path(__file__).stem)

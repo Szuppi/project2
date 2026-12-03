@@ -34,6 +34,7 @@ MODES = ("within_stromal", "replace")
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(8)
     scanvi_from_cache_only()
     sweep = Sweep(Path(__file__).stem)

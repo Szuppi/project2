@@ -68,7 +68,8 @@ def main() -> None:
         )
         bulk_pred.to_csv(sweep.run_dir(label) / "oof_bulk.csv")
         sweep.log.info(
-            f"{label}: S_pooled {metrics['S_pooled']:.4f}, bulk term {metrics['bulk_term_pooled']:.4f}"
+            f"{label}: S_pooled {metrics['S_pooled']:.4f}, "
+            f"bulk term {metrics['bulk_term_pooled']:.4f}"
         )
 
     summary = sweep.summary(rank_by="S_pooled")

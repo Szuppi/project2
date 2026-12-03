@@ -1,4 +1,4 @@
-"""Other rank references, a Brier-fitted tree and fitted mixing weights for the relative T/NK expert.
+"""Other rank references, a Brier-fitted tree and fitted mixing weights for the relative expert.
 
 The relative T/NK tree of 2026_12_01_tnk_relative_expert ranks every feature
 among the cells of the same sample with clear T or NK marker counts. Here the
@@ -59,7 +59,7 @@ from codebase.experiments.tnk_pipeline import (
     scanvi_from_cache_only,
 )
 from codebase.features.io import load_bulk, load_single_cell
-from codebase.features.modules import module_scores
+from codebase.features.modules import MODULE_INDEX, module_scores
 from codebase.features.normalise import log_cp10k
 from codebase.models.annotation.tnk_expert import (
     MIN_NK_COUNTS,
@@ -96,7 +96,10 @@ def anchor_context(sc, expression) -> tuple[np.ndarray, np.ndarray]:
         return sc.adata.X[:, [names.get_loc(g) for g in markers]].sum(axis=1).A1
 
     modules = module_scores(expression, names)
-    axis = modules[:, 1] + modules[:, 3] - modules[:, 2]
+    cytotoxic, nk_receptor, t_cell = (
+        modules[:, MODULE_INDEX[name]] for name in ("cytotoxic", "nk_receptor", "t_cell")
+    )
+    axis = cytotoxic + nk_receptor - t_cell
     anchor = (marker_counts(T_MARKERS) >= MIN_T_COUNTS) | (
         marker_counts(NK_MARKERS) >= MIN_NK_COUNTS
     )
@@ -187,6 +190,7 @@ def fitted_weight_cells(sc, folds, booster_split, start, relative, banded: bool)
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(6)
     scanvi_from_cache_only()
     sweep = Sweep(Path(__file__).stem)

@@ -45,7 +45,7 @@ STEPS = (0.0, 0.25, 0.5, 1.0)
 
 
 def ensemble_change(sc, bulk, folds, before: np.ndarray, after: np.ndarray, ids) -> pd.DataFrame:
-    """Change of the three-member mean when its two W-CLS members see `after` instead of `before`."""
+    """Change of the three-member mean when its W-CLS members see `after` instead of `before`."""
     config = BulkModelConfig()
     output = []
     for fold in folds:
@@ -84,6 +84,7 @@ def stepped(base: pd.DataFrame, change: pd.DataFrame, step: float, conditional: 
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(6)
     scanvi_from_cache_only()
     sweep = Sweep(Path(__file__).stem)

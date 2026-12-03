@@ -122,23 +122,25 @@ def bias_out_of_fold(sets: PatientSets, folds, method: str) -> pd.DataFrame:
     tables = []
     for fold in folds:
         train = sets.others(fold.name)
-        dec = sets.deconvolver(train)
+        deconvolver = sets.deconvolver(train)
         ids = sets.train_bulks(train)
         expected = np.column_stack(
-            [dec.training_signatures_[i] @ bulk.proportions.loc[i].to_numpy() for i in ids]
+            [deconvolver.training_signatures_[i] @ bulk.proportions.loc[i].to_numpy() for i in ids]
         )
         bias = learn_bias(bulk.counts[ids].to_numpy(dtype=float), expected, method)
-        residual = residual_variance(bulk, ids, dec.training_signatures_, bias)
+        residual = residual_variance(bulk, ids, deconvolver.training_signatures_, bias)
         held = fold.val_cells(sc)
-        prepared = dec.prepare(
+        prepared = deconvolver.prepare(
             sc.subset(held), sets.cells[held], bulk.subset(fold.val_bulk_ids(bulk))
         )
         prepared = {
-            bulk_id: (y, signature / dec.bias_[:, None] * bias[:, None], prior)
+            bulk_id: (y, signature / deconvolver.bias_[:, None] * bias[:, None], prior)
             for bulk_id, (y, signature, prior) in prepared.items()
         }
         tables.append(
-            dec.predict(prepared, None, None, WCLSConfig(weighting="inverse_variance"), residual)
+            deconvolver.predict(
+                prepared, None, None, WCLSConfig(weighting="inverse_variance"), residual
+            )
         )
     return pd.concat(tables)[CELL_TYPES]
 
@@ -146,12 +148,12 @@ def bias_out_of_fold(sets: PatientSets, folds, method: str) -> pd.DataFrame:
 def residual_basis(sets: PatientSets, train: tuple, mode: str):
     """Gene weights, singular directions and scaled eigenvalues of the training residuals."""
     bulk = sets.bulk
-    dec = sets.deconvolver(train)
-    weights = gene_weights("inverse_variance", dec.residual_var_, dec.residual_var_)
+    deconvolver = sets.deconvolver(train)
+    weights = gene_weights("inverse_variance", deconvolver.residual_var_, deconvolver.residual_var_)
     residuals, samples = [], []
     for bulk_id in sets.train_bulks(train):
         observed = bulk.counts[bulk_id].to_numpy(dtype=float)
-        signature = dec.training_signatures_[bulk_id] * dec.bias_[:, None]
+        signature = deconvolver.training_signatures_[bulk_id] * deconvolver.bias_[:, None]
         expected = signature @ bulk.proportions.loc[bulk_id].to_numpy()
         residuals.append(weights * (observed / observed.sum() - expected / expected.sum()))
         samples.append(bulk.metadata.loc[bulk_id, "sample"])
@@ -168,19 +170,26 @@ def residual_basis(sets: PatientSets, train: tuple, mode: str):
     return weights, directions, eigenvalues
 
 
+def whitened_solve(y, design, prior, directions, eigenvalues, strength):
+    """NNLS fit after whitening data and design along `directions` (genes x k) by strength."""
+    scale = (1 + strength * eigenvalues) ** -0.5 - 1
+    whitened_y = y + directions @ (scale * (directions.T @ y))
+    whitened_design = design + directions @ (scale[:, None] * (directions.T @ design))
+    fitted, _ = nnls(whitened_design, whitened_y, maxiter=50 * len(prior))
+    return fitted / fitted.sum() if fitted.sum() > 0 else prior
+
+
 def gls_predictions(sets: PatientSets, train: tuple, target: str, mode: str) -> dict:
     weights, directions, eigenvalues = residual_basis(sets, train, mode)
     rows = {strength: {} for strength in GLS_STRENGTHS}
     for bulk_id, (observed, signature, prior) in sets.prepared(train, target).items():
         rows[0.0][bulk_id] = deconvolve(observed, signature, prior, 0.0, weights)
-        wy = weights * observed / observed.sum()
+        y = weights * observed / observed.sum()
         design = weights[:, None] * signature / (signature @ prior).sum()
         for strength in GLS_STRENGTHS[1:]:
-            scale = (1 + strength * eigenvalues) ** -0.5 - 1
-            wy_t = wy + directions.T @ (scale * (directions @ wy))
-            design_t = design + directions.T @ (scale[:, None] * (directions @ design))
-            q, _ = nnls(design_t, wy_t, maxiter=50 * len(prior))
-            rows[strength][bulk_id] = q / q.sum() if q.sum() > 0 else prior
+            rows[strength][bulk_id] = whitened_solve(
+                y, design, prior, directions.T, eigenvalues, strength
+            )
     return {
         strength: pd.DataFrame.from_dict(pred, orient="index", columns=CELL_TYPES)
         for strength, pred in rows.items()
@@ -230,21 +239,15 @@ def covariance_basis(x, signature, prior, gene_scale):
     return eigenvalues / (trace / x.shape[1]), directions
 
 
-def whitened_solve(y, design, prior, directions, eigenvalues, strength):
-    scale = (1 + strength * eigenvalues) ** -0.5 - 1
-    whitened_y = y + directions @ (scale * (directions.T @ y))
-    whitened_design = design + directions @ (scale[:, None] * (directions.T @ design))
-    fitted, _ = nnls(whitened_design, whitened_y, maxiter=50 * len(prior))
-    return fitted / fitted.sum() if fitted.sum() > 0 else prior
-
-
 def within_type_out_of_fold(sets: PatientSets, wcls: pd.DataFrame) -> dict:
     sc, bulk = sets.sc, sets.bulk
     predictions = {strength: {} for strength in WITHIN_TYPE_STRENGTHS}
     for target in sets.patients:
         train = sets.others(target)
-        dec = sets.deconvolver(train)
-        weights = gene_weights("inverse_variance", dec.residual_var_, dec.residual_var_)
+        deconvolver = sets.deconvolver(train)
+        weights = gene_weights(
+            "inverse_variance", deconvolver.residual_var_, deconvolver.residual_var_
+        )
         data = sets.prepared(train, target)
         ids = sets.bulks_of(target)
         for sample in sorted(bulk.metadata.loc[ids, "sample"].unique()):
@@ -252,7 +255,7 @@ def within_type_out_of_fold(sets: PatientSets, wcls: pd.DataFrame) -> dict:
             x = sc.adata.X[sc.samples == sample].astype(np.float64)
             _, signature, prior = data[sample_ids[0]]
             eigenvalues, directions = covariance_basis(
-                x, signature / dec.bias_[:, None], prior, weights * dec.bias_
+                x, signature / deconvolver.bias_[:, None], prior, weights * deconvolver.bias_
             )
             for bulk_id in sample_ids:
                 y = weights * data[bulk_id][0] / data[bulk_id][0].sum()
@@ -270,6 +273,7 @@ def within_type_out_of_fold(sets: PatientSets, wcls: pd.DataFrame) -> dict:
 
 
 def main() -> None:
+    # the thread count of the run in logs/ (see threads.py)
     pin_threads(2)
     sweep = Sweep(Path(__file__).stem)
     config = SubmissionConfig()

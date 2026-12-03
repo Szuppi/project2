@@ -96,132 +96,204 @@ BULK_NOISE = {
 }
 
 
-def variant(sweep: str, label: str) -> str | None:
-    """The model variant a configuration belongs to, or None if it is not listed in models.csv."""
-    if sweep == "2026_11_20_logreg_prior_baseline":
-        return "logistic regression; bulk = mean predicted cell distribution"
-    if sweep == "2026_11_20_wcls_deconvolution":
-        return "logistic regression + W-CLS deconvolution"
-    if sweep == "2026_11_20_scanvi_ensemble" and label.startswith("scanvi"):
-        return "scANVI alone (1 seed)" if label.endswith("_w1.0") else "scANVI + LR blend (1 seed)"
-    if sweep == "2026_11_20_blend_smoothing":
-        return "scANVI + LR blend with kNN smoothing (1 seed)"
-    if sweep == "2026_11_20_scanvi_seeds":
-        return "scANVI seed average + LR blend"
-    if sweep == "2026_11_20_signature_sharpness" and label != "blend_sigT1_lam0":
-        source = {"blend": "blend", "logreg": "LR", "scanvi": "scANVI"}[label.split("_")[0]]
-        return f"sharpened signature weights ({source} cells, 1 seed)"
-    if sweep == "2026_11_20_group_specialist" and label != "base":
-        group = "T, NK, Myo and Fibroblasts" if label.startswith("lymfib") else "T, NK, Myo"
-        modules = " with module scores" if "_mod1_" in label else ""
-        return f"+ group specialist ({group}){modules}, 5 seeds"
-    if sweep == "2026_11_21_scanvi_15_seeds" and label.startswith("seeds15"):
+def scanvi_ensemble(label: str) -> str | None:
+    if not label.startswith("scanvi"):
+        return None
+    return "scANVI alone (1 seed)" if label.endswith("_w1.0") else "scANVI + LR blend (1 seed)"
+
+
+def signature_sharpness(label: str) -> str | None:
+    if label == "blend_sigT1_lam0":
+        return None
+    source = {"blend": "blend", "logreg": "LR", "scanvi": "scANVI"}[label.split("_")[0]]
+    return f"sharpened signature weights ({source} cells, 1 seed)"
+
+
+def group_specialist(label: str) -> str | None:
+    if label == "base":
+        return None
+    group = "T, NK, Myo and Fibroblasts" if label.startswith("lymfib") else "T, NK, Myo"
+    modules = " with module scores" if "_mod1_" in label else ""
+    return f"+ group specialist ({group}){modules}, 5 seeds"
+
+
+def scanvi_15_seeds(label: str) -> str | None:
+    if label.startswith("seeds15"):
         return "15 scANVI seeds + LR + group specialist (s1)"
-    if sweep == "2026_11_23_celltypist_features" and not label.startswith("ct-none_w0_cytofeat0"):
-        member = not label.startswith("ct-none")
-        features = label.endswith("cytofeat1")
-        if member and features:
-            return "CellTypist scores as blend member and cytotoxic-specialist features"
-        return (
-            "CellTypist scores as blend member"
-            if member
-            else "CellTypist features for the cytotoxic specialist"
-        )
-    if sweep == "2026_11_23_cytotoxic_specialist" and label != "current_best":
-        position, gate = label.split("_")[:2]
-        place = (
-            "after the group specialist"
-            if position == "after"
-            else "in place of the group specialist"
-        )
-        return f"cytotoxic NK vs T specialist {place}, {gate} CD3 gate"
-    if sweep == "2026_11_23_specialist_genes":
-        genes = {"gall": "all genes", "ghvg": "2000 HVGs"}.get(
-            label.split("_")[0], "Wilcoxon genes"
-        )
-        return f"group specialist on {genes}, C and β re-tuned (15 seeds)"
-    if sweep == "2026_11_23_stress_free_specialists":
-        group = label.split("_")[0].removeprefix("group-")
-        return f"specialists with {STRESS[group]} in the group specialist"
-    if sweep == "2026_11_24_arches_15_seeds":
-        if label == "current_best":
-            return "development pipeline s2 (stress feature, cytotoxic specialist)"
-        if label.startswith("arches") and not label.endswith("p7ref"):
-            return "scArches architecture, 15 seeds"
-    if sweep == "2026_11_24_target_adaptation" and label != "reference":
-        if label.startswith("pseudo"):
-            return "per-patient pseudo-label refit of the LR"
-        part = {
-            "shift": "LR",
-            "shift_all": "LR and specialists",
-            "shift_specialists": "specialists",
-        }
-        target = part[re.sub(r"_gamma[\d.]+$", "", label)]
-        return f"composition-unexplained shift removed ({target})"
-    if sweep == "2026_11_25_patient_bagging" and label.startswith("bag") and "p7ref" not in label:
-        part = {"logreg": "LR", "specialists": "specialists", "all": "LR and specialists"}
-        return f"training-patient bagging of the {part[label.split('_')[1]]}"
-    if sweep == "2026_11_27_bulk_members" and label != "wcls":
-        members = [BULK_MEMBERS[m] for m in label.split("+")]
-        return "bulk: " + (" + ".join(members) if len(members) > 1 else f"{members[0]} alone")
-    if sweep == "2026_12_01_pericyte_rule" and label != "s1":
-        mode = (
-            "within the stromal mass"
-            if label.startswith("within")
-            else "in place of the distribution"
-        )
-        return f"fixed Myofibroblast share for pericyte-like cells, {mode}"
-    if sweep == "2026_12_01_booster_tnk":
-        if label.startswith("blend_share") and label != "blend_share0.0":
-            return "gene booster in place of the LR in the whole blend"
-        if label.startswith("tnk_split") and label != "tnk_split_share0.0":
-            return "booster T/NK split"
-    if sweep == "2026_12_01_tnk_marker_booster" and label != "marker_tree_w0.0":
-        return "+ T vs NK tree expert on marker genes"
-    if sweep == "2026_12_01_bulk_noise_models" and label not in ("wcls", "ensemble"):
-        model = re.sub(r"_(\d+\.\d+|nested)", "", label)
-        for suffix, text in (
-            ("_in_ensemble", " in place of W-CLS"),
-            ("_mean_with_ensemble", ", mean with the ensemble"),
-        ):
-            if model.endswith(suffix):
-                return f"bulk: {BULK_NOISE[model.removesuffix(suffix)]}{text}"
-        return f"bulk: {BULK_NOISE[model]} alone"
-    if sweep == "2026_12_01_tnk_relative_expert" or (
-        sweep == "2026_12_01_averaged_tnk_expert"
-        and label.startswith("tree_")
-        and "logreg" not in label
-    ):
-        name = label.rsplit("_", 1)[0]
-        if label in ("tree_w0.0",):
-            return None
-        tree = {"relative_tree": "tree", "tree": "tree", "boundary_tree": "boundary-weighted tree"}
-        if name == "relative_kernel":
-            return "+ relative T/NK expert: kernel logistic regression"
-        return f"+ relative T/NK expert: {tree[name]}"
-    if sweep == "2026_12_01_averaged_tnk_expert" and label != "bagged_w0.0":
-        if label.startswith("bagged"):
-            return "+ relative T/NK expert averaged over left-out patients"
-        return "+ relative T/NK expert: tree and logistic regression"
-    if sweep == "2026_12_01_tnk_references":
-        if label.startswith("shrinkage"):
-            return "+ relative T/NK expert with fitted mixing weights"
-        name = re.sub(r"_(added|instead).*", "", label)
-        return f"+ relative T/NK expert: {TNK_REFERENCES[name]}"
-    if sweep == "2026_12_01_lineage_specialists":
-        if label.startswith("axis_"):
-            pair = re.sub(r"_(w[\d.]+|held_out_weight)$", "", label.removeprefix("axis_"))
-            return f"+ specialist for {pair.replace('_vs_', ' vs ').replace('_cells', '').replace('_', ' ')}"
-        if label.startswith("coarse"):
-            return "+ coarse lineage expert"
-        if label.startswith("split_myo"):
-            return "+ lineage expert with two Myofibroblast states"
-        if label != "combined_none":
-            return "+ pairwise lineage specialists combined"
-    if sweep == "2026_12_01_bulk_update":
-        part = "full" if label.startswith("full") else "conditional"
-        return f"bulk rows updated from the relative-expert cells ({part})"
     return None
+
+
+def celltypist_features(label: str) -> str | None:
+    if label.startswith("ct-none_w0_cytofeat0"):
+        return None
+    member, features = not label.startswith("ct-none"), label.endswith("cytofeat1")
+    if member and features:
+        return "CellTypist scores as blend member and cytotoxic-specialist features"
+    if member:
+        return "CellTypist scores as blend member"
+    return "CellTypist features for the cytotoxic specialist"
+
+
+def cytotoxic_specialist(label: str) -> str | None:
+    if label == "current_best":
+        return None
+    position, gate = label.split("_")[:2]
+    place = "after" if position == "after" else "in place of"
+    return f"cytotoxic NK vs T specialist {place} the group specialist, {gate} CD3 gate"
+
+
+def specialist_genes(label: str) -> str:
+    genes = {"gall": "all genes", "ghvg": "2000 HVGs"}.get(label.split("_")[0], "Wilcoxon genes")
+    return f"group specialist on {genes}, C and β re-tuned (15 seeds)"
+
+
+def stress_free_specialists(label: str) -> str:
+    group = label.split("_")[0].removeprefix("group-")
+    return f"specialists with {STRESS[group]} in the group specialist"
+
+
+def arches_15_seeds(label: str) -> str | None:
+    if label == "current_best":
+        return "development pipeline s2 (stress feature, cytotoxic specialist)"
+    if label.startswith("arches") and not label.endswith("p7ref"):
+        return "scArches architecture, 15 seeds"
+    return None
+
+
+def target_adaptation(label: str) -> str | None:
+    if label == "reference":
+        return None
+    if label.startswith("pseudo"):
+        return "per-patient pseudo-label refit of the LR"
+    part = {"shift": "LR", "shift_all": "LR and specialists", "shift_specialists": "specialists"}
+    target = part[re.sub(r"_gamma[\d.]+$", "", label)]
+    return f"composition-unexplained shift removed ({target})"
+
+
+def patient_bagging(label: str) -> str | None:
+    if not label.startswith("bag") or "p7ref" in label:
+        return None
+    part = {"logreg": "LR", "specialists": "specialists", "all": "LR and specialists"}
+    return f"training-patient bagging of the {part[label.split('_')[1]]}"
+
+
+def bulk_members(label: str) -> str | None:
+    if label == "wcls":
+        return None
+    members = [BULK_MEMBERS[m] for m in label.split("+")]
+    return "bulk: " + (" + ".join(members) if len(members) > 1 else f"{members[0]} alone")
+
+
+def pericyte_rule(label: str) -> str | None:
+    if label == "s1":
+        return None
+    mode = (
+        "within the stromal mass" if label.startswith("within") else "in place of the distribution"
+    )
+    return f"fixed Myofibroblast share for pericyte-like cells, {mode}"
+
+
+def booster_tnk(label: str) -> str | None:
+    if label.startswith("blend_share") and label != "blend_share0.0":
+        return "gene booster in place of the LR in the whole blend"
+    if label.startswith("tnk_split") and label != "tnk_split_share0.0":
+        return "booster T/NK split"
+    return None
+
+
+def tnk_marker_booster(label: str) -> str | None:
+    return None if label == "marker_tree_w0.0" else "+ T vs NK tree expert on marker genes"
+
+
+def bulk_noise_models(label: str) -> str | None:
+    if label in ("wcls", "ensemble"):
+        return None
+    model = re.sub(r"_(\d+\.\d+|nested)", "", label)
+    if model.endswith("_in_ensemble"):
+        return f"bulk: {BULK_NOISE[model.removesuffix('_in_ensemble')]} in place of W-CLS"
+    if model.endswith("_mean_with_ensemble"):
+        return (
+            f"bulk: {BULK_NOISE[model.removesuffix('_mean_with_ensemble')]}, mean with the ensemble"
+        )
+    return f"bulk: {BULK_NOISE[model]} alone"
+
+
+def tnk_relative_expert(label: str) -> str | None:
+    if label == "tree_w0.0":
+        return None
+    name = label.rsplit("_", 1)[0]
+    if name == "relative_kernel":
+        return "+ relative T/NK expert: kernel logistic regression"
+    tree = {"relative_tree": "tree", "tree": "tree", "boundary_tree": "boundary-weighted tree"}
+    return f"+ relative T/NK expert: {tree[name]}"
+
+
+def averaged_tnk_expert(label: str) -> str | None:
+    if label.startswith("tree_") and "logreg" not in label:
+        return tnk_relative_expert(label)
+    if label == "bagged_w0.0":
+        return None
+    if label.startswith("bagged"):
+        return "+ relative T/NK expert averaged over left-out patients"
+    return "+ relative T/NK expert: tree and logistic regression"
+
+
+def tnk_references(label: str) -> str:
+    if label.startswith("shrinkage"):
+        return "+ relative T/NK expert with fitted mixing weights"
+    return f"+ relative T/NK expert: {TNK_REFERENCES[re.sub(r'_(added|instead).*', '', label)]}"
+
+
+def lineage_specialists(label: str) -> str | None:
+    if label.startswith("axis_"):
+        pair = re.sub(r"_(w[\d.]+|held_out_weight)$", "", label.removeprefix("axis_"))
+        pair = pair.replace("_vs_", " vs ").replace("_cells", "").replace("_", " ")
+        return f"+ specialist for {pair}"
+    if label.startswith("coarse"):
+        return "+ coarse lineage expert"
+    if label.startswith("split_myo"):
+        return "+ lineage expert with two Myofibroblast states"
+    if label != "combined_none":
+        return "+ pairwise lineage specialists combined"
+    return None
+
+
+def bulk_update(label: str) -> str:
+    part = "full" if label.startswith("full") else "conditional"
+    return f"bulk rows updated from the relative-expert cells ({part})"
+
+
+# For every sweep in models.csv: the model variant of a configuration label, or None if the
+# configuration is not listed (a reference row of the sweep, or a re-scoring).
+VARIANTS = {
+    "2026_11_20_logreg_prior_baseline": lambda _: (
+        "logistic regression; bulk = mean predicted cell distribution"
+    ),
+    "2026_11_20_wcls_deconvolution": lambda _: "logistic regression + W-CLS deconvolution",
+    "2026_11_20_scanvi_ensemble": scanvi_ensemble,
+    "2026_11_20_blend_smoothing": lambda _: "scANVI + LR blend with kNN smoothing (1 seed)",
+    "2026_11_20_scanvi_seeds": lambda _: "scANVI seed average + LR blend",
+    "2026_11_20_signature_sharpness": signature_sharpness,
+    "2026_11_20_group_specialist": group_specialist,
+    "2026_11_21_scanvi_15_seeds": scanvi_15_seeds,
+    "2026_11_23_celltypist_features": celltypist_features,
+    "2026_11_23_cytotoxic_specialist": cytotoxic_specialist,
+    "2026_11_23_specialist_genes": specialist_genes,
+    "2026_11_23_stress_free_specialists": stress_free_specialists,
+    "2026_11_24_arches_15_seeds": arches_15_seeds,
+    "2026_11_24_target_adaptation": target_adaptation,
+    "2026_11_25_patient_bagging": patient_bagging,
+    "2026_11_27_bulk_members": bulk_members,
+    "2026_12_01_pericyte_rule": pericyte_rule,
+    "2026_12_01_booster_tnk": booster_tnk,
+    "2026_12_01_tnk_marker_booster": tnk_marker_booster,
+    "2026_12_01_bulk_noise_models": bulk_noise_models,
+    "2026_12_01_tnk_relative_expert": tnk_relative_expert,
+    "2026_12_01_averaged_tnk_expert": averaged_tnk_expert,
+    "2026_12_01_tnk_references": tnk_references,
+    "2026_12_01_lineage_specialists": lineage_specialists,
+    "2026_12_01_bulk_update": bulk_update,
+}
 
 
 def scores(sweep: str) -> pd.DataFrame:
@@ -248,30 +320,8 @@ def scores(sweep: str) -> pd.DataFrame:
 
 
 def export_models() -> None:
-    sweeps = sorted(
-        {sweep for sweep, _ in SUBMISSIONS}
-        | {
-            "2026_11_20_logreg_prior_baseline",
-            "2026_11_20_wcls_deconvolution",
-            "2026_11_20_scanvi_ensemble",
-            "2026_11_20_blend_smoothing",
-            "2026_11_20_scanvi_seeds",
-            "2026_11_20_signature_sharpness",
-            "2026_11_20_group_specialist",
-            "2026_11_23_celltypist_features",
-            "2026_11_23_cytotoxic_specialist",
-            "2026_11_23_specialist_genes",
-            "2026_11_23_stress_free_specialists",
-            "2026_11_24_target_adaptation",
-            "2026_11_25_patient_bagging",
-            "2026_12_01_tnk_marker_booster",
-            "2026_12_01_bulk_noise_models",
-            "2026_12_01_tnk_references",
-            "2026_12_01_bulk_update",
-        }
-    )
-    table = pd.concat([scores(sweep) for sweep in sweeps], ignore_index=True)
-    table["model"] = [variant(s, label) for s, label in zip(table["sweep"], table["label"])]
+    table = pd.concat([scores(sweep) for sweep in VARIANTS], ignore_index=True)
+    table["model"] = [VARIANTS[s](label) for s, label in zip(table["sweep"], table["label"])]
     table = table.dropna(subset=["model"])
     submitted = pd.Series(SUBMISSIONS)
     keys = list(zip(table["sweep"], table["label"]))
