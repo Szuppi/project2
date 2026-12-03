@@ -27,8 +27,8 @@ Quick exploratory checks (single runs, untuned, leave-one-patient-out over P1–
    - `codebase/features/`: fold-aware preprocessing.
    - `codebase/models/annotation/` and `codebase/models/deconvolution/`: the models.
    - `codebase/experiments/`: folds, metrics, CV runner, calibration, submission.
-   - Fitted feature parameters are cached in `logs/features/`. Nothing fitted ever sees the held-out fold.
-8. **Sweep outputs.** `logs/sweeps/<sweep file name>/` with `sweep.log` and `summary.csv`, and one human-readable folder per config (e.g. `hvg2000_C0.05_std1_em1/`).
+   - Fitted feature parameters are cached in `logs/experiments/feature_cache/`. Nothing fitted ever sees the held-out fold.
+8. **Sweep outputs.** `logs/sweep_outputs/<sweep file name>/` with `sweep.log` and one human-readable folder per config (e.g. `hvg2000_C0.05_std1_em1/`); the scores go to `logs/metrics_scores/<sweep file name>/`, with `summary.csv`.
 9. **Submissions.** Made by hand by the team, never from code.
 
 ## Model pipelines

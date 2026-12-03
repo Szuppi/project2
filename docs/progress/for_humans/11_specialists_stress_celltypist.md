@@ -1,4 +1,4 @@
-# NK/T specialist, stress feature and CellTypist (2026-11-23)
+# 11 — NK/T specialist, stress feature and CellTypist (2026-11-23)
 
 **Starting point:** CV 0.0480 (15 seeds, group specialist with C 0.01).
 
@@ -6,7 +6,7 @@
 |---|---|---|---|
 | NK vs T specialist for CD3⁺ cytotoxic cells, after the group specialist | 0.0476 | 5/5 | kept |
 | stress score (z-scored within each sample) as a group-specialist feature | 0.0476–0.0478 alone | accepted | kept |
-| both together | **0.0473** | 5/5 | **adopted on dev** |
+| both together | **0.0473** | 5/5 | **adopted (s2)** |
 | stress genes removed from the specialists' inputs | 0.0480–0.0485 | – | rejected: more Myofibroblast → T errors |
 | CellTypist immune model probabilities as a third blend member | 0.0471 | 2/5 | rejected: the whole gain is in P7 |
 

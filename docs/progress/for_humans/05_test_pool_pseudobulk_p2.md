@@ -1,6 +1,6 @@
 # 05 — Test cells in scANVI, simulated pseudobulks and the P2 diagnosis
 
-Date: 2026-11-21 · Sweeps: `2026_11_21_scanvi_test_pool.py`, `2026_11_21_simulated_residual.py` · Diagnosis scripts: `docs/progress/for_agents/scripts/2026_11_21_p2_diag*.py`
+Date: 2026-11-21 · Sweeps: `2026_11_21_scanvi_test_pool.py`, `2026_11_21_simulated_residual.py`
 
 ## New rule for adopting a change
 
@@ -24,7 +24,7 @@ P2 has by far the worst cell term (0.157), and a change that only helps P2 says 
 - **Simulator.** Pseudobulks are mixtures of real cells of each training sample. Their proportions deviate from the sample composition as much as the real replicates do (Dirichlet α 25–44), with the gene bias and negative-binomial noise taken from the real bulks. On these simulations, W-CLS reaches Brier ≈ 0.0011, against 0.0015 on the real bulks, so the simulations are realistic.
 - **(A) Ridge correction of W-CLS.** Leaving one sample out picks "no correction" in 4 of 5 folds. S_pooled goes from 0.0475 to 0.0476.
 - **(C) Gene weights from simulated residuals.** S_pooled improves to 0.0474, but only 2 folds don't get worse (P3 gains, P2 and P4 lose), so it is rejected.
-- **Why nothing to gain.** The remaining bulk error is sample-specific: annotation-driven signature error and replicate deviations. A model that only sees the estimate and the composition cannot learn it. Deferred alternatives: a direct Scaden-style learner and gradient boosting (see the agent log).
+- **Why nothing to gain.** The remaining bulk error is sample-specific: annotation-driven signature error and replicate deviations. A model that only sees the estimate and the composition cannot learn it. Deferred alternatives: a direct Scaden-style learner and gradient boosting.
 
 ## Why P2 is hard, and what transfers to the test set
 

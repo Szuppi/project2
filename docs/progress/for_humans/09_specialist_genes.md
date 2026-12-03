@@ -11,10 +11,9 @@
 ## What does help a little: stronger regularisation
 - With 50 genes per type, C 0.003–0.01 instead of 0.1: S_pooled **0.0485 → 0.0478–0.0480**. All of these pass the acceptance rule.
 - Most of the gain is on P2. Without P2 the gain is only ≈ 0.0001–0.0002, and the best one (C 0.003, β 0.4) makes P4 worse. The safest variant is **C 0.01, β 0.25** (0.0480, 4 of 5 folds not worse).
-- Not applied to the submission; your call.
 
 ## Checks
 - The existing configuration is unchanged: same cache entry, the refit is bit-identical, it reproduces 0.0485, and `run_submission.py` gives a byte-identical submission.
 - The runtime is fine: an all-genes fit takes ≈ 10 s per fold, and the whole sweep took 28 min.
 
-**Decision (2026-11-23):** C 0.01, β 0.25 is kept on the dev branch as an accepted but unsubmitted improvement (CV 0.0480). Not resubmitted; main is unchanged.
+**Decision (2026-11-23):** C 0.01, β 0.25 is kept for the development pipeline (s2) as an accepted improvement (CV 0.0480). The submitted pipeline is unchanged.

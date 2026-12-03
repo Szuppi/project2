@@ -1,6 +1,6 @@
 # 12 — Searching for new information (2026-11-24)
 
-Kaggle: #1 0.04621, #2 0.05051, ours 0.05274 (CV 0.0485). Beating #1 needs CV ≈ 0.0425. The dev best is 0.0473.
+Kaggle: #1 0.04621, #2 0.05051, ours 0.05274 (CV 0.0485). Beating #1 needs CV ≈ 0.0425. The development pipeline (s2) scores 0.0473.
 
 | idea | result | verdict |
 |---|---|---|
@@ -25,5 +25,5 @@ The mural-cell convention (≈ −0.003 to −0.005) remains deferred.
 
 | idea | result | verdict |
 |---|---|---|
-| mural-cell convention | 304 test cells match a label-free pericyte marker rule (RGS5 > 1.5, LUM = CFD = 0, no immune or endothelial markers) against only 3 training cells; their true labels are unknown, so CV cannot validate it; the safest rule is a ±0.001 test-only bet | option on dev, off |
+| mural-cell convention | 304 test cells match a label-free pericyte marker rule (RGS5 > 1.5, LUM = CFD = 0, no immune or endothelial markers) against only 3 training cells; their true labels are unknown, so CV cannot validate it; the safest rule is a ±0.001 test-only bet | implemented as an option, off |
 | 10 new model families (SVM, LDA/QDA, forests, SingleR-style, naive Bayes, PCA logreg, marker logreg, kNN) | errors strongly correlated with ours; 26 % of the error is in cells where all 19 model families agree on the same wrong label; nested blends are worse | rejected |

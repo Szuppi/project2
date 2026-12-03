@@ -1,6 +1,6 @@
 # 14 — Gradient boosting on genes (2026-12-01)
 
-**Goal.** s1 (Kaggle 0.05274) stays selected unless a new submission reaches third place or better (below 0.04621).
+**Goal at the time.** s1 (Kaggle 0.05274) stays selected unless a new submission reaches third place or better (below 0.04621).
 
 **Why this test.** Gradient boosting had only been tried on 50 principal components. On genes it can split on single markers such as GNLY.
 
