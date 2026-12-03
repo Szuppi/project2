@@ -1,12 +1,12 @@
 """New models as an extra member of the scANVI + logreg pool.
 
-Candidates: a logistic regression on binarised (detected / not detected)
-HVGs and a small MLP on standardised log-CP10k HVGs (5 networks averaged).
-Each is fit out of fold by patient, temperature-scaled on its pooled
-out-of-fold predictions and added to the pool with weight h, while scANVI
-and logreg keep their 0.8 / 0.2 ratio; the rest of the pipeline (blend
-temperature, group specialist, cytotoxic specialist, final temperature) is
-that of s2_dev_best (`sweeps/named_submissions.py`). The reference (h = 0) is that pipeline.
+Candidates: a logistic regression on binarised (detected / not detected) HVGs
+and a small MLP on standardised log-CP10k HVGs (5 networks averaged). Each is
+fit out of fold by patient, temperature-scaled on its pooled out-of-fold
+predictions and added to the pool with weight h, while scANVI and logreg keep
+their 0.8 / 0.2 ratio; the rest of the pipeline (blend temperature, group
+specialist, cytotoxic specialist, final temperature) is that of s2_dev_best
+(`sweeps/named_submissions.py`). The reference (h = 0) is that pipeline.
 
 Before a candidate's weights are judged by the acceptance rule, its
 headroom is logged: the best h on the same predictions (an optimistic upper

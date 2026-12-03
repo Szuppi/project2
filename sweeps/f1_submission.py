@@ -6,7 +6,7 @@ on it, and sweeps/named_submissions.py holds the two later configurations
 submitted with it (s2_dev_best and arches). The selected submission is made by
 run_submission.py.
 
-Pipeline (all choices come from the sweeps in this folder, see the README):
+Pipeline (all choices come from the sweeps in this folder):
 
 1. Cell annotation: 15 scANVI seeds averaged and blended 0.8 / 0.2 with a
    logistic regression on 2000 HVGs; a specialist for T cells, NK cells and

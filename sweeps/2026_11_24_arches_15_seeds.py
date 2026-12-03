@@ -4,9 +4,10 @@ In 2026_11_23_scarches_norm the `arches` variant passed the screening rule at
 blend weight 0.8 (mean paired gain 0.0014 on seeds 0-2, two of three seeds
 better, gain on the folds without P7 0.0013). Here all 15 seeds are trained
 (seeds 0-2 are cached), the 15-seed average goes through the pipeline of
-s2_dev_best (sweeps/named_submissions.py), the blend weight and the group specialist's beta are
-re-checked coarsely, and every configuration is compared with the current
-best (the default architecture, w 0.8, beta 0.25) by the acceptance rule.
+s2_dev_best (sweeps/named_submissions.py), the blend weight and the group
+specialist's beta are re-checked coarsely, and every configuration is compared
+with the current best (the default architecture, w 0.8, beta 0.25) by the
+acceptance rule.
 
 Each configuration is scored once more with P7's endothelial cells kept at
 the current best's predictions (`_p7ref`), which removes the P7 endothelial

@@ -15,10 +15,11 @@ The balanced variants are scored as they are and with the class prior
 corrected back, p' proportional to p * pi_train / pi_eff (pi_eff the
 labelled class mix of an epoch, min(n_c, K) / sum), per fold (`_prior`).
 
-Each seed is scored as a one-seed pipeline with the entry script's
-downstream steps (blend weight 0.8), as in 2026_11_23_scarches_norm, once as
-it is and once with P7's endothelial cells kept at the default's predictions
-(`_p7ref`). The cached arches_hvg2000 seeds come from 2026_11_24_arches_15_seeds.
+Each seed is scored as a one-seed pipeline with the downstream steps of
+s2_dev_best (blend weight 0.8), as in 2026_11_23_scarches_norm, once as it is
+and once with P7's endothelial cells kept at the default's predictions
+(`_p7ref`). The cached arches_hvg2000 seeds come from
+2026_11_24_arches_15_seeds.
 
     python sweeps/2026_11_25_capacity_screen.py <variant> ...
 """

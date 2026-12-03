@@ -2,21 +2,21 @@
 
 2026_11_23_kl_warmup stores, for every trained fold, the latent
 representations of the training and the held-out cells. Here a distance-
-weighted kNN or a multinomial logistic regression (standardised latent,
-lbfgs) is fit on the training cells' latent coordinates and predicts the
-held-out cells, which gives out-of-fold probabilities without retraining
-scVI. Each head is temperature-scaled like the other models and added to the
-one-seed blend (scANVI seed s + logistic regression) with weight h, the other
-two members keeping their ratio. The downstream steps are those of
-s2_dev_best (sweeps/named_submissions.py): the group specialist with the stress feature, the
-cytotoxic NK vs T specialist, all temperatures refit.
+weighted kNN or a multinomial logistic regression (standardised latent, lbfgs)
+is fit on the training cells' latent coordinates and predicts the held-out
+cells, which gives out-of-fold probabilities without retraining scVI. Each
+head is temperature-scaled like the other models and added to the one-seed
+blend (scANVI seed s + logistic regression) with weight h, the other two
+members keeping their ratio. The downstream steps are those of s2_dev_best
+(sweeps/named_submissions.py): the group specialist with the stress feature,
+the cytotoxic NK vs T specialist, all temperatures refit.
 
 The pre-registered comparison is kNN k 30 on the scANVI latent at h 0.3
 against h 0 (the same seed without a head). As a check of the downstream
 steps, the cached 15-seed default blend is scored with them as well; it must
-give the out-of-fold score of s2_dev_best. Every configuration is also
-scored with P7's endothelial cells kept at the head-free blend of the same
-seed (`_p7ref`), which removes the P7 endothelial cross-validation artefact.
+give the out-of-fold score of s2_dev_best. Every configuration is also scored
+with P7's endothelial cells kept at the head-free blend of the same seed
+(`_p7ref`), which removes the P7 endothelial cross-validation artefact.
 
 Run with the KL variant whose latents to use as the first argument and the
 seeds as the remaining ones.

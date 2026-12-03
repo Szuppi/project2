@@ -1,4 +1,4 @@
-"""Test predictions of named alternatives to the entry script's default configuration.
+"""Test predictions of named alternatives to the default configuration of f1_submission.py.
 
     python sweeps/named_submissions.py <name>
 

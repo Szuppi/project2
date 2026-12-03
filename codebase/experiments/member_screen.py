@@ -1,6 +1,6 @@
-"""Out-of-fold building blocks of the current best cell pipeline, for screening new models.
+"""Out-of-fold building blocks of the s2_dev_best cell pipeline, for screening new models.
 
-The current best pipeline (s2_dev_best in `sweeps/named_submissions.py`) is
+The pipeline s2_dev_best (`sweeps/named_submissions.py`) is
 
     pool [0.8 scANVI, 0.2 logreg] -> temperature -> group specialist (beta 0.25)
     -> cytotoxic specialist (beta 0.25 x soft gate) -> temperature.
@@ -9,7 +9,7 @@ The current best pipeline (s2_dev_best in `sweeps/named_submissions.py`) is
 `pipeline_cells` reruns the downstream steps with an extra pool member of
 weight h (the other members keep their 0.8 / 0.2 ratio) or with any of the
 inputs replaced. With no changes it reproduces the out-of-fold predictions of
-the entry script.
+s2_dev_best.
 
 `headroom` is a cheap upper bound for a candidate member: the best pool
 weight chosen on the same out-of-fold predictions that are scored, together

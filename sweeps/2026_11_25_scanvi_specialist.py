@@ -12,7 +12,7 @@ the highly variable genes of the group's training cells (n_hvg 200, 500,
 Every specialist fit (gene set x architecture x seed 0-2) is combined with
 the current best's blend in four ways, each with beta 0.25, 0.5, 0.75, 1
 (beta 1 replaces the within-group split of the gated cells), followed by
-one temperature refit as in the entry script:
+one temperature refit as in f1_submission.py:
 
     after           blend -> group logreg -> cytotoxic -> scANVI specialist
     replace_group   blend -> scANVI specialist -> cytotoxic

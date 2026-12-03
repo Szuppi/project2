@@ -10,7 +10,7 @@ The third condition keeps us from adopting changes that only help P2, whose
 cell term dominates the local score but which says little about the test
 patients.
 
-`guards` adds three checks on the T/NK boundary (analyst cycle 4). The second
+`guards` adds three checks on the T/NK boundary. The second
 and third Kaggle submissions beat the first on every or nearly every fold and
 still scored worse on Kaggle; their gains came mostly from one patient's T/NK
 boundary and they raised the predicted NK share. A candidate passes the

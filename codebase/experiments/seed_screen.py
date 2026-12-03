@@ -3,9 +3,10 @@
 A change to scANVI is first compared with the cached default on the same few
 seeds. Every seed is scored end to end: its scANVI out-of-fold probabilities
 are temperature-scaled, blended with the logistic regression, temperature-
-scaled again, refined by the specialists of the entry script and scored with
-the bulk deconvolution. `LatentKeepingAnnotator` also stores the latent spaces
-of every fit, so that heads on the latent can be tested without retraining.
+scaled again, refined by the specialists of an f1_submission.SubmissionConfig
+and scored with the bulk deconvolution. `LatentKeepingAnnotator` also stores
+the latent spaces of every fit, so that heads on the latent can be tested
+without retraining.
 """
 
 import time
@@ -35,8 +36,8 @@ from codebase.models.annotation.specialist import (
 
 ENDOTHELIAL = CELL_TYPES.index("Endothelial_cells")
 ESCALATION_GAIN = 0.001
-# Vote shares of the predicted test T cells only (analyst cycle 1), which are largely free of
-# the test composition and give P7, the main endothelial donor, less weight.
+# Vote shares of the predicted test T cells only, which are largely free of the test
+# composition and give P7, the main endothelial donor, less weight.
 T_CELL_WEIGHTS = {"P1": 0.0401, "P2": 0.1343, "P3": 0.2298, "P4": 0.2887, "P7": 0.3071}
 
 
@@ -81,7 +82,7 @@ def scanvi_out_of_fold(config: ScanviConfig, latent_dir: Path, sc, folds, log=pr
 
 
 class Downstream:
-    """The steps after the blend in the entry script, applied to out-of-fold predictions.
+    """The steps after the blend in f1_submission.py, applied to out-of-fold predictions.
 
     `config` is a SubmissionConfig of sweeps/f1_submission.py: the group
     specialist (optionally with the stress feature) and, if set, the cytotoxic
@@ -124,7 +125,7 @@ def blended(members: list[np.ndarray], weights: list[float], labels: np.ndarray)
 
 
 def raw_diagnostics(probs: np.ndarray, sc: SingleCellData, fold_of_cell: np.ndarray) -> dict:
-    """Raw scANVI accuracy overall, on P7 and on P7's endothelial cells (the unstable population)."""
+    """Raw scANVI accuracy overall, on P7 and on P7's endothelial cells (the unstable cells)."""
     labels = sc.labels()
     correct = probs.argmax(axis=1) == labels
     p7 = fold_of_cell == "P7"

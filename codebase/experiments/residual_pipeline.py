@@ -19,7 +19,7 @@ The out-of-fold cell probabilities of a training sample come from a model
 that was trained on the other patients, including the held-out one, so the
 held-out patient's labels influence the simulations indirectly. This is the
 same pooled out-of-fold approximation used for the temperatures and blend
-weights (nested CV is deferred).
+weights (nested CV was not used).
 """
 
 from dataclasses import dataclass, field

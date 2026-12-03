@@ -2,16 +2,15 @@
 
 CellTypist (Immune_All_Low, optionally with Immune_All_High; v2) is a fixed
 logistic regression, so its decision scores for training and test cells use
-none of our labels. A logistic regression from those scores to our nine
-types is fit out of fold by patient, temperature-scaled on the pooled
-out-of-fold predictions, and pooled with scANVI and logreg with weight w
-(scANVI and logreg keep their 0.8 / 0.2 ratio). The pool then goes through
-the blend temperature, the group specialist and the cytotoxic specialist as
-in the best pipeline of the stress sweep (group specialist with the
-within-sample z-scored stress feature, cytotoxic specialist unchanged), with
-one temperature at the end. The decision
-scores are also tried as extra features of the cytotoxic specialist. The
-reference is that pipeline (w = 0, no CellTypist features).
+none of our labels. A logistic regression from those scores to our nine types
+is fit out of fold by patient, temperature-scaled on the pooled out-of-fold
+predictions, and pooled with scANVI and logreg with weight w (scANVI and
+logreg keep their 0.8 / 0.2 ratio). The pool then goes through the blend
+temperature, the group specialist and the cytotoxic specialist as in the best
+pipeline of the stress sweep (group specialist with the within-sample z-scored
+stress feature, cytotoxic specialist unchanged), with one temperature at the
+end. The decision scores are also tried as extra features of the cytotoxic
+specialist. The reference is that pipeline (w = 0, no CellTypist features).
 """
 
 import itertools

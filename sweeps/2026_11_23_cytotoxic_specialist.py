@@ -7,7 +7,7 @@ per type, C 0.01, beta 0.25). The cytotoxic specialist then redistributes the
 T + NK mass of the gated cells with weight beta * gate ("after"), or it
 replaces the group specialist ("replace"). The mix is linear, as for the
 group specialist, or geometric ("log", adds the log-odds). One temperature
-is refit at the end, as in the entry script. Grid: gate (hard, soft, none) x
+is refit at the end, as in f1_submission.py. Grid: gate (hard, soft, none) x
 genes per type x identity modules x C x mode x pool x beta. Every
 configuration is compared with the current best by the acceptance rule.
 """

@@ -5,7 +5,7 @@ averaged with the four fits that each leave out one more training patient
 (`codebase/experiments/patient_bagging.py`): weight_full * standard +
 (1 - weight_full) * mean of the subset fits, with weight_full 0 (subset fits
 only), 0.2 (uniform over all five fits) and 0.5. Raw probabilities are
-averaged; temperatures are refit as in the entry script.
+averaged; temperatures are refit as in f1_submission.py.
 
     python sweeps/2026_11_25_patient_bagging.py cpu      logistic regression and specialists
     python sweeps/2026_11_25_patient_bagging.py scanvi   scANVI, seeds 0-2 (GPU)
@@ -15,7 +15,7 @@ logistic regression of the blend bagged, the two specialists bagged, or all
 three, compared with the current best.
 
 scanvi: scANVI seed s bagged, scored as a one-seed pipeline (blend with the
-standard logistic regression at w 0.8, then the entry script's specialists)
+standard logistic regression at w 0.8, then the specialists of s2_dev_best)
 and paired with the standard one-seed pipeline of the same seed.
 """
 

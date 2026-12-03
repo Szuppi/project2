@@ -15,12 +15,13 @@ uses dropout 0.2. Variants, each on top of the default model:
     query200        the same with 200 query epochs
 
 Each of the seeds 0, 1, 2 is scored as a one-seed pipeline with the downstream
-steps of s2_dev_best (blend weight w 0.6 and 0.8) and compared with the
-same seed of the default, once as it is and once with P7's endothelial cells
-kept at the default's predictions (`_p7ref`, the cross-validation artefact of
-P7 holding nearly all labelled endothelial cells removed). A variant is escalated to 15 seeds only if the mean
-paired gain in S_pooled is at least 0.001, at least two of three seeds
-improve and the gain does not come from the P7 fold alone.
+steps of s2_dev_best (blend weight w 0.6 and 0.8) and compared with the same
+seed of the default, once as it is and once with P7's endothelial cells kept
+at the default's predictions (`_p7ref`, the cross-validation artefact of P7
+holding nearly all labelled endothelial cells removed). A variant is escalated
+to 15 seeds only if the mean paired gain in S_pooled is at least 0.001, at
+least two of three seeds improve and the gain does not come from the P7 fold
+alone.
 
 Pool check: with batch norm, adding the Kaggle test cells to the unlabelled
 pool of the cross-validation fits cost 0.024 S_pooled (2026_11_21_scanvi_test_pool).

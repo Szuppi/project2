@@ -26,12 +26,12 @@ check that the training reproduces exactly.
 For every trained fold the scVI and scANVI latent representations of all
 cells (training cells first) are kept, for classifier heads on the latent.
 
-The paired comparison is repeated with the downstream steps of
-s2_dev_best of sweeps/named_submissions.py (labels ending in `_entry`), and once more with P7's
-endothelial cells kept at the default's predictions of the same seed
+The paired comparison is repeated with the downstream steps of s2_dev_best of
+sweeps/named_submissions.py (labels ending in `_entry`), and once more with
+P7's endothelial cells kept at the default's predictions of the same seed
 (`_entry_p7ref`), which removes the P7 endothelial cross-validation artefact.
-The escalation rule also requires that the gain does not come from the P7
-fold alone.
+The escalation rule also requires that the gain does not come from the P7 fold
+alone.
 
 Run with the variants to train as arguments (all if none are given). With
 `retrain_default` the default model's screened seeds are trained once more,
